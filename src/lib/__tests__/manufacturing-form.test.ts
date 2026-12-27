@@ -1,6 +1,8 @@
 import {describe,it,expect,vi} from "vitest";
 import {manufacturingPages,manufacturingFilename,renderManufacturingJpegPages,generateManufacturingPdf} from "../manufacturing-form";
 import {GIOSAFE_REFERENCE_ID} from "../giosafe-reference";
+import { verifyManualCutList } from "../manual-cut-list";
+import { buildGlassOrderFromQuote, quoteGlassSourceFingerprint, reviewGlassLine } from "../glass-order";
 const item={ seriesId:"giosafe-giyotin",mechType:"giyotin",widthCm:325,heightCm:250,panels:3,quantity:4,glassType:"4+12+4",
  glassColor:"Şeffaf+Füme",aluminumColor:"Antrasit Gri",angleDeg:0,motorized:true,openingDirection:"Yukarı Açılır",glassReferenceId:GIOSAFE_REFERENCE_ID};
 const quote={orderCode:"QA-001",projectTitle:"Örnek proje",items:[item]};
@@ -20,15 +22,47 @@ describe("manufacturing form",()=>{
    expect(invalid.rows).toEqual([]);
    const [generic]=manufacturingPages({...quote,items:[{...item,widthCm:326,glassReferenceId:undefined}]},20);
    expect(generic.reference).toBe(false);
-   expect(generic.profiles.every(r=>r.code==="—")).toBe(true);
+   expect(generic.calibrated).toBeDefined();
+   expect(generic.profiles).toHaveLength(17);
+   expect(generic.profiles[0]).toMatchObject({code:"153-15-03-03",mm:3238});
+   expect(generic.productionReady).toBe(false);
    expect(manufacturingFilename("PRJ/42")).toBe("IMALAT_FORMU_PRJ_42.pdf");
  });
  it("keeps PRJ-817-style dimensions as estimates, never a manufacturer's profile code",()=>{
-   const [page]=manufacturingPages({items:[{...item,widthCm:100,heightCm:200,quantity:1,glassReferenceId:undefined}]},20);
+   const [page]=manufacturingPages({items:[{...item,widthCm:100,heightCm:200,quantity:1,glassReferenceId:undefined,glassColor:"Füme"}]},20);
    expect(page.reference).toBe(false);
    expect(page.rows).toMatchObject([{widthMm:960,heightMm:647,quantity:3}]);
    expect(page.profiles.map(p=>[p.mm,p.quantity])).toEqual([[1000,2],[2000,2],[920,4],[1000,1]]);
    expect(page.profiles.every(p=>p.code==="—")).toBe(true);
+ });
+ it("uses all entered manual rows, exact angles, nullable draft data and separate review verdicts",()=>{
+   const base={...item,facadeName:"Salon",glassReferenceId:undefined,quantity:1};
+   const rows=Array.from({length:19},(_,i)=>({id:"p"+i,code:"CODE-"+i,name:"Profil "+i,lengthMm:1000+i,quantity:2,leftAngleDeg:45,rightAngleDeg:90,note:"Teknik not "+i+" "+ "a".repeat(190)}));
+   const list={rows,source:"Üretici katalog sayfa 42",verifiedBy:"QA Usta"};
+   const draft=manufacturingPages({items:[{...base,manualCutList:{...list,rows:[{...rows[0],lengthMm:null,quantity:null}]}}]},20);
+   expect(draft[0].profiles[0]).toMatchObject({mm:null,quantity:null,leftAngleDeg:45,rightAngleDeg:90});
+   expect(draft.every(p=>!p.documentReady)).toBe(true);
+   const verified=verifyManualCutList(base,list,"2026-12-27T12:00:00Z");
+   expect(verified.ok).toBe(true);
+   const q={id:"qa-manual",orderCode:"PRJ-821",items:[{...base,manualCutList:verified.list}]};
+   const before=manufacturingPages(q,20);
+   expect(before.flatMap(p=>p.profiles)).toHaveLength(19);
+   expect(before.every(p=>p.profileVerified&&!p.glassVerified&&!p.documentReady)).toBe(true);
+   expect(before.flatMap(p=>p.controlLines).map(l=>l.text).join("")).toContain("Teknik not 18");
+   const order=buildGlassOrderFromQuote(q,[],{cutAllowanceMm:20,vatOnGlass:false,vatRate:20});
+   const fp=quoteGlassSourceFingerprint(q,20);
+   order.lines=order.lines.map(line=>reviewGlassLine(order,line,{widthMm:line.widthMm+1,heightMm:line.heightMm,quantity:line.quantity,evidence:"Usta gerçek ölçüsü"},fp)!);
+   const after=manufacturingPages(q,20,order);
+   expect(after.every(p=>p.profileVerified&&p.glassVerified&&p.documentReady)).toBe(true);
+   expect(after[0].rows.map(r=>r.widthMm)).toEqual(order.lines.map(r=>r.widthMm));
+   const changed=manufacturingPages({...q,items:[{...q.items[0],widthCm:326}]},20,order);
+   expect(changed.every(p=>!p.profileVerified&&!p.glassVerified&&!p.documentReady)).toBe(true);
+ });
+ it("keeps a compatible out-of-range calibrated list explicitly preliminary",()=>{
+   const [page]=manufacturingPages({items:[{...item,widthCm:100,heightCm:200,quantity:1,glassReferenceId:undefined}]},20);
+   expect(page.calibrated?.insideObservedRange).toBe(false);
+   expect(page.profiles).toHaveLength(17);
+   expect(page.productionReady).toBe(false);
  });
  it("runs the canvas document path with all labels inside the A4 page and no customer prices",async()=>{
    const labels:Array<{value:string,x:number,y:number}>=[];

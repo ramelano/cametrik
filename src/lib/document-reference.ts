@@ -59,6 +59,7 @@ export function documentStockMm(code:string){
 export function documentReferenceNote(item:ReferenceItem){
   if(item.seriesId==="alya-katlanir")return "Alya: ispanyolet kol, montaj dahil, ek ayar/damlalık/perdelik yok. Baza adedi 2/kanat tahminidir; uç açısı ve adet teyidi zorunlu.";
   if(item.seriesId==="slide-leon-surme")return "Slide Leon: eşikli, 4 raylı, kanattan ispanyolet, montaj dahil. Uç açıları ve aksesuarlar ustaca teyit edilmeli.";
+  if (matchingGioSafeReference(item)?.id === "giosafe-3500x2800-3-4+12+4-v1") return "Gio-Safe 3500 × 2800 mm: 27.12.2026 tarihli belge örneği, temizlenebilir sistem; Mosel 140’lık motor. Motor, aksesuar ve uç açılarını teyit edin.";
   return "Gio-Safe: temizlenebilir, Mosel 140 Nm, 5 kanallı kumanda. Uç açıları teyit edilmeli.";
 }
 export function documentReferenceGlassFeature(item:ReferenceItem){return item.glassType==="4+22+4"?"4+22+4 Isıcam Temper+Rodaj":"4+12+4 Isıcam Temper+Rodaj";}

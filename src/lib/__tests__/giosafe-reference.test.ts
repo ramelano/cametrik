@@ -23,7 +23,8 @@ describe("Gio-Safe document-specific reference", ()=>{
       expect(profileCutPlans({...sample,...change})).toEqual([]);
     }
     expect(quoteGlassEstimates([{...sample,glassReferenceId:undefined}],20)[0].reference).toBe(false);
-    expect(buildGlassLinesFromQuoteItems([{...sample,glassReferenceId:undefined}],{cutAllowanceMm:20})).toHaveLength(1);
+    expect(buildGlassLinesFromQuoteItems([{...sample,glassReferenceId:undefined}],{cutAllowanceMm:20})).toHaveLength(2);
+    expect(quoteGlassEstimates([{...sample,glassReferenceId:undefined}],20)[0].calibrated?.warning).toContain("kesin kesim ölçüsü değildir");
   });
   it("reproduces every profile dimension and quantity without the generic 80 mm deduction",()=>{
     const rows=profileCutPlans(sample);

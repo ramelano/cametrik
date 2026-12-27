@@ -11,9 +11,11 @@ import { ValidatedNumberInput } from "./components/ValidatedNumberInput";
 import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
-import { matchingDocumentReference, selectedDocumentReference, documentStockMm, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
+import { matchingDocumentReference, selectedDocumentReference, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
+import { ManualManufacturingPanel } from "./components/ManualManufacturingPanel";
+import { carryManualCutList, manualCutListStatus, manualFacadeFingerprint, normalizeManualCutList, type ManualCutList } from "./lib/manual-cut-list";
 import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from "react";
 import { supabase, isSupabaseConfigured } from "./lib/supabase";
 import AdminPanel, { type AdminAudit, type AdminFirm, type AdminFirmTombstone, type AdminBrandSettings, type AdminUiSettings } from "./AdminPanel";
@@ -44,7 +46,6 @@ import { friendlyErrorMessage } from "./lib/friendly-error";
 import { calcQuoteTotals as calcQuoteTotalsPure, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
 import { studioProfit, readCostEstimate, costSignature, planStudioTargetPrices } from "./lib/studio-profit";
 import { applyProfitMargin, calcLaborCost, type LaborKind, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
-import { optimizeProfileCuts as optimizeProfileCutsLib } from "./lib/cutting";
 import { estimateItemCostPerM2, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
 import { commitGlassOrderCloud, commitGlassPaymentCloud, fetchGlassCloud, mergeGlassCloud, readLocalGlassBundle, syncGlassCloud, writeLocalGlassBundle } from "./lib/glass-store";
 import { quoteGlassEstimates, buildGlassOrderFromQuote, findLiveGlassOrderForQuote, normalizeGlassOrder, normalizeGlassPayment, normalizeSupplierPrice, matchSupplierPrice, hasRecordedGlassCost, orderBalance, supplierPayableTotal, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./lib/glass-order";
@@ -61,7 +62,7 @@ import { formatCustomerQuoteWhatsApp, projectSiteQuote, siteIdentity, siteWhatsA
 import { formatPhoneDisplay, persistPhone, telHref, whatsappHref as buildWhatsAppHref } from "./lib/phone";
 import { fitFacadeDimensions } from "./lib/document-layout";
 import { planQuoteDocument, normalizeQuoteTerms, quoteFlowOverflow, assertQuoteDocumentFits } from "./lib/quote-pages";
-import { defaultOpeningDirection, giyotinPanelRole, normalizeOpeningDirection, openingFieldLabel, openingOptions, openingSummary, panelFieldLabel, profileCutPlans, surmePanelRole } from "./lib/system-opening";
+import { defaultOpeningDirection, giyotinPanelRole, normalizeOpeningDirection, openingFieldLabel, openingOptions, openingSummary, panelFieldLabel, surmePanelRole } from "./lib/system-opening";
 import { renameCustomerRecords } from "./lib/customer-rename";
 import { cleanCustomerName, customerNameCollision, customerNameKey, mergeContactAddress, resolveQuoteCustomer } from "./lib/customer-identity";
 import { quoteItemsForSave, preserveQuoteState, withQuoteRevision, unpackWorkflowMeta, PRODUCTION_STAGES, projectActions, quoteStatusOnSave, quoteInFormsFilter, formsDocumentAccess } from "./lib/quote-workflow";
@@ -72,6 +73,7 @@ import { WorkOverview } from "./components/WorkOverview";
 import "./customer-first.css";
 import { formatTabBadge } from "./lib/quote-badge";
 import { generateQuotePdf, printQuoteFallback, shareOrDownloadQuotePdf } from "./lib/quote-pdf";
+import { canSharePreparedFile } from "./lib/prepared-file-share";
 import { A4PreviewFit } from "./components/A4PreviewFit";
 import { readQuoteDeliveryDate, stripPackedDeliveryDate, unpackQuoteDeliveryDate, withQuoteDeliveryDate } from "./lib/quote-schedule";
 import { DEFAULT_MEMBER_THEME, normalizeMemberTheme, applyOpaqueAppearance } from "./lib/member-theme";
@@ -881,16 +883,16 @@ function ISOTechnicalCADDrawing({ items, largeMode = false, whiteGlass = false }
   return (
     <div className="border border-slate-300 rounded-md bg-white overflow-hidden">
       {/* Üst Teknik Başlık Bandı */}
-      <div className="bg-[#e6eef1] text-[#26444c] px-3 py-1.5 flex flex-wrap justify-between items-center text-[9.5px]">
-        <div className="flex items-center gap-2">
-          <span className="px-1.5 py-0.2 rounded bg-[#d2e5df] text-[#254a43] font-black">
+      <div className="quote-cad-heading-band bg-[#e6eef1] text-[#26444c] px-3 py-1.5 flex flex-wrap justify-between items-center text-[9.5px]">
+        <div className="quote-cad-heading-main flex items-center gap-2">
+          <span className="quote-cad-heading-number px-1.5 py-0.2 rounded bg-[#d2e5df] text-[#254a43] font-black">
             1. ÇİZİM
           </span>
           <span className="font-bold tracking-wide uppercase ml-cad-heading">
             ÖLÇÜLÜ CEPHE GÖRÜNÜŞÜ
           </span>
         </div>
-        <span className="text-[#47646b] font-semibold">
+        <span className="quote-cad-heading-details text-[#47646b] font-semibold">
           Profil: {primaryItem.aluminumColor} • Cam: {primaryItem.glassType} ({primaryItem.glassColor})
         </span>
       </div>
@@ -1659,6 +1661,7 @@ function normalizeQuoteItem(value: any) {
     panels: numberOr(source.panels, 0),
     quantity: source.quantity == null ? 1 : numberOr(source.quantity, 0),
     unitPrice: source.unitPrice == null || source.unitPrice === "" ? null : numberOr(source.unitPrice, null),
+    manualCutList: normalizeManualCutList(source.manualCutList),
   };
 }
 
@@ -2036,6 +2039,8 @@ export default function App() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfStatus, setPdfStatus] = useState("");
   const [preparedPdf, setPreparedPdf] = useState<File | null>(null);
+  const [quoteShareFailed,setQuoteShareFailed]=useState<File|null>(null);
+  const quoteNativeShareAvailable=Boolean(preparedPdf && quoteShareFailed!==preparedPdf && canSharePreparedFile(typeof navigator==="undefined"?null:navigator,preparedPdf));
   const pdfGenerationRef = useRef(0);
   useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate]);
   const [editingCustomerId, setEditingCustomerId] = useState("");
@@ -2188,6 +2193,7 @@ export default function App() {
   const [trash, setTrash] = useState(() => readStoredArray(`marhlab.tenant.${DEFAULT_FIRM_SETTINGS.username}.trash`, [], normalizeTrashEntry));
   const [cuttingQuote, setCuttingQuote] = useState(null);
   const [manufacturingBusy, setManufacturingBusy] = useState(false);
+  const [preparedManufacturingPdf,setPreparedManufacturingPdf]=useState<{key:string;file:File}|null>(null);
   const [tenantCloudReady, setTenantCloudReady] = useState(false);
   useEffect(() => {
     if (!bootLoading) return;
@@ -2454,7 +2460,8 @@ export default function App() {
       areaM2,
       total,
     };
-    return { ...item, glassReferenceId: glassReferenceId && glassReferenceId === matchingDocumentReference(item)?.id ? glassReferenceId : undefined };
+    const prior = editingItemId ? basketItems.find(row=>row.id===editingItemId) : undefined;
+    return carryManualCutList(prior, { ...prior, ...item, glassReferenceId: glassReferenceId && glassReferenceId === matchingDocumentReference(item)?.id ? glassReferenceId : undefined });
   }, [
     facadeName,
     activeSeriesObj,
@@ -2470,6 +2477,8 @@ export default function App() {
     motorized,
     customUnitPrice,
     glassReferenceId,
+    basketItems,
+    editingItemId,
   ]);
 
   const referenceMatch = matchingDocumentReference(currentDraftItem);
@@ -2615,9 +2624,36 @@ export default function App() {
     setCuttingQuote(quote);
     navigateRoute({ viewMode: "member", overlay: "cutting" }, { cuttingQuote: quote });
   };
+  const liveCuttingQuote = cuttingQuote ? quotes.find(q=>q.id===cuttingQuote.id && q.status==="approved") : null;
+  const manufacturingInputKey = (q, linked) => JSON.stringify([q,firmSettings.companyName,workshopSettings.cutAllowanceMm,linked,glassCommitContext.current]);
+  const manufacturingContextRef=useRef("");
+  manufacturingContextRef.current=liveCuttingQuote
+    ? manufacturingInputKey({...liveCuttingQuote,deliveryDate:readQuoteDeliveryDate(liveCuttingQuote)},findLiveGlassOrderForQuote(glassOrders,liveCuttingQuote.id))
+    : "";
+
+  const saveManualManufacturing = (itemId:string,list:ManualCutList,expectedGeometry:string,expectedStored:string) => {
+    if (adminSupportFirm || !liveCuttingQuote || !hasFeature("cut_list")) return false;
+    const oldItem=liveCuttingQuote.items?.find(it=>it.id===itemId);
+    if(!oldItem || manualFacadeFingerprint(oldItem)!==expectedGeometry || JSON.stringify(normalizeManualCutList(oldItem.manualCutList)??null)!==expectedStored) return false;
+    const normalized=normalizeManualCutList(list);
+    if(!normalized || normalized.verification && manualCutListStatus({...oldItem,manualCutList:normalized}).state!=="verified")return false;
+    // Internal production notes do not change commercial quotation revision or cost.
+    const updated={...liveCuttingQuote,items:liveCuttingQuote.items.map(it=>it.id===itemId?{...it,manualCutList:normalized}:it)};
+    setQuotes(prev=>prev.map(q=>q.id===updated.id?updated:q));
+    setCuttingQuote(updated);
+    showToast(normalized.verification?"Profil doğrulaması kaydedildi.":"Profil taslağı kaydedildi.");
+    return true;
+  };
   const outputManufacturingForm = async (mode: "pdf" | "print") => {
-    if (!cuttingQuote || manufacturingBusy || !cuttingQuote.items?.length) return;
-    const quote = {...cuttingQuote, deliveryDate: readQuoteDeliveryDate(cuttingQuote)};
+    if (!liveCuttingQuote || manufacturingBusy || !liveCuttingQuote.items?.length || !hasFeature("cut_list")) return;
+    const quote = {...liveCuttingQuote, deliveryDate: readQuoteDeliveryDate(liveCuttingQuote)};
+    const linkedGlassOrder=findLiveGlassOrderForQuote(glassOrders,quote.id);
+    const cacheKey=manufacturingInputKey(quote,linkedGlassOrder);
+    if(mode==="pdf" && preparedManufacturingPdf?.key===cacheKey) {
+      try {downloadPdfFile(preparedManufacturingPdf.file);showToast("İmalat PDF indirme başlatıldı.");}
+      catch {showToast("İndirme başlatılamadı. PDF hazır; tekrar deneyin.");}
+      return;
+    }
     const target = mode === "print" ? window.open("", "_blank") : null;
     if (mode === "print" && !target) { showToast("Yazdırma penceresi engellendi. İmalat PDF indir seçeneğini kullanın."); return; }
     if (target) { target.opener=null; target.document.title="İmalat formu hazırlanıyor"; target.document.body.textContent="İmalat formu hazırlanıyor…"; }
@@ -2625,9 +2661,16 @@ export default function App() {
     try {
       const [{renderManufacturingJpegPages,generateManufacturingPdf},{showGlassOrderPrintPreview,downloadPdfFile}] = await Promise.all([import("./lib/manufacturing-form"),import("./lib/glass-order-pdf")]);
       if (target) {
-        const pages=await renderManufacturingJpegPages(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm);
+        const pages=await renderManufacturingJpegPages(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder);
+        if(manufacturingContextRef.current!==cacheKey){if(!target.closed)target.close();showToast("Proje veya cam ölçüleri değişti; belgeyi yeniden hazırlayın.");return;}
         if (!target.closed) await showGlassOrderPrintPreview(target,pages,quote.orderCode,"İmalat formu");
-      } else { downloadPdfFile(await generateManufacturingPdf(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm)); showToast("İmalat PDF indirildi."); }
+      } else {
+        const file=await generateManufacturingPdf(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder);
+        if(manufacturingContextRef.current!==cacheKey){showToast("Proje veya cam ölçüleri değişti; belgeyi yeniden hazırlayın.");return;}
+        setPreparedManufacturingPdf({key:cacheKey,file});
+        try {downloadPdfFile(file);showToast("İmalat PDF indirme başlatıldı. Tarayıcınız engellerse İmalat PDF indir’e tekrar dokunun.");}
+        catch {showToast("İmalat PDF hazır. İndirmek için İmalat PDF indir’e tekrar dokunun.");}
+      }
     } catch (error) { if (target && !target.closed) target.close(); showToast("İmalat formu hazırlanamadı. Ölçüleri kontrol edip tekrar deneyin."); }
     finally { setManufacturingBusy(false); }
   };
@@ -3117,9 +3160,11 @@ export default function App() {
 
   const buildQuoteObject = (targetStatus) => {
     const existing = quotes.find(q => q.id === editingQuoteId || (editingQuoteId && String(q.orderCode) === String(orderCode)));
-    const itemsToSave = effectiveItems.map((item, idx) => ({
-      ...item, id: item.id === "draft-current" ? existing?.items?.[idx]?.id || `item-${Date.now()}-${idx}` : item.id
-    }));
+    const itemsToSave = effectiveItems.map((item, idx) => {
+      const next={...item,id:item.id==="draft-current"?existing?.items?.[idx]?.id || `item-${Date.now()}-${idx}`:item.id};
+      // Prefer the latest persisted manufacturing review over older local Studio drafts.
+      return carryManualCutList(existing?.items?.find(row=>row.id===next.id),next);
+    });
     return preserveQuoteState(existing, {
       id: existing?.id || editingQuoteId || (crypto.randomUUID?.() || `q-${Date.now()}`),
       orderCode: orderCode.trim(),
@@ -3258,15 +3303,16 @@ export default function App() {
       if (!preparedPdf) {
         setPdfStatus("PDF hazırlanıyor…");
         const generation = pdfGenerationRef.current;
-        const result = await generateQuotePdf(pdfDisplayQuote?.orderCode);
+        const result = await generateQuotePdf(pdfDisplayQuote?.orderCode, document, pdfOutputMode);
         if (generation !== pdfGenerationRef.current) { setPdfStatus("PDF ayarları değişti; yeniden hazırlayın."); return; }
-        setPreparedPdf(result.file);
-        setPdfStatus("PDF hazır. Paylaş veya indir düğmesini seçin.");
+        setPreparedPdf(result.file);setQuoteShareFailed(null);
+        setPdfStatus(canSharePreparedFile(navigator,result.file)?"PDF hazır. Paylaş veya indir düğmesini seçin.":"PDF hazır. PDF indir’i seçin; dosyayı WhatsApp’ta belge olarak ekleyin.");
         return;
       }
-      const mode = await shareOrDownloadQuotePdf(preparedPdf);
-      if (mode === "cancelled") { setPdfStatus("Paylaşım iptal edildi. PDF hâlâ hazır."); return; }
-      setPdfStatus(mode === "shared" ? "PDF paylaşım ekranı tamamlandı." : "PDF indirildi. WhatsApp'ta belge olarak ekleyebilirsiniz.");
+      const delivery = await shareOrDownloadQuotePdf(preparedPdf,!quoteNativeShareAvailable);
+      if(delivery.native==="failed") setQuoteShareFailed(preparedPdf);
+      if (delivery.status === "cancelled") { setPdfStatus("Paylaşım tamamlanmadı. PDF hâlâ hazır; tekrar paylaşın veya indirin."); return; }
+      setPdfStatus(delivery.status==="shared"?"PDF paylaşım ekranı tamamlandı.":delivery.status==="download-started"?"PDF indirme başlatıldı. İndirilenler’den dosyayı bulup WhatsApp’ta belge olarak ekleyebilirsiniz.":"İndirme başlatılamadı. PDF hâlâ hazır; PDF indir düğmesini tekrar kullanın.");
     } catch (error) {
       setPdfStatus(quoteFlowOverflow(document).length
         ? "A4 içeriği sığmıyor; PDF hazırlanmadı. Uzun alanları kısaltın veya ayrı teklif hazırlayın."
@@ -4426,9 +4472,9 @@ export default function App() {
 
                     {["giosafe-giyotin","alya-katlanir","slide-leon-surme"].includes(activeSeriesObj.id) && <section className="ml-measure-review" aria-label="Belge ölçü referansı">
                       <strong>{referenceSeriesLabel(currentDraftItem)} · Belge örneği</strong>
-                      <p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Farklı ebatlar için genel formül doğrulanmadı. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p>
-                      {referenceMatch ? <label><input type="checkbox" checked={glassReferenceId === referenceMatch.id} onChange={e => setGlassReferenceId(e.target.checked ? referenceMatch.id : "")} /> {documentReferenceNote(currentDraftItem)} Aynı yapılandırmayı kontrol ettim; belge ölçülerini kullan.</label> : <p>Bu yapılandırma belge örneğiyle birebir eşleşmiyor. Aşağıdaki değerler genel tahmindir.</p>}
-                      <p>Seçilmediğinde genel tahmin gösterilir. Üretim onayı ayrıca gerekir.</p>
+                      <p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500 ve 3500 × 2800 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için beş Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p>
+                      {referenceMatch ? <label><input type="checkbox" checked={glassReferenceId === referenceMatch.id} onChange={e => setGlassReferenceId(e.target.checked ? referenceMatch.id : "")} /> {documentReferenceNote(currentDraftItem)} Aynı yapılandırmayı kontrol ettim; belge ölçülerini kullan.</label> : <p>Bu yapılandırma belge örneğiyle birebir eşleşmiyor. Aşağıdaki değerler doğrulanmamış tahmindir.</p>}
+                      <p>Seçilmediğinde tahmin gösterilir; Gio-Safe uygun yapılandırmada Winnice örneklerine dayalıdır. Üretim onayı ayrıca gerekir.</p>
                     </section>}
                     <GlassMeasurementGuide items={[currentDraftItem]} allowanceMm={workshopSettings.cutAllowanceMm} />
 
@@ -5624,8 +5670,8 @@ export default function App() {
         </div>
       )}
 
-      {cuttingQuote && <div className="no-print fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div id="cutting-print-root" className="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full max-h-[90dvh] overflow-y-auto p-5 space-y-4"><div className="flex justify-between"><h3 className="font-bold text-white">İmalat Formu &amp; Kesim Listesi — {cuttingQuote.orderCode}</h3><button onClick={closeOverlay} className="text-slate-400"><X className="w-4 h-4" /></button></div><p className="text-xs font-bold text-amber-300">KESİM EMRİ DEĞİLDİR. Usta, profil kodu, kesin boy ve iki uç açısını üretici kataloğuyla doğrulayıp formu imzalamalıdır.</p>
-<div className="overflow-auto"><table className="w-full text-xs"><thead><tr className="text-slate-400 border-b border-slate-700"><th className="text-left p-2">Cephe</th><th className="text-left p-2">Tahmini Cam</th><th className="text-left p-2">Alüminyum Profil</th></tr></thead><tbody>{(Array.isArray(cuttingQuote?.items) ? cuttingQuote.items : []).map(it => { const estimate = quoteGlassEstimates([it], workshopSettings.cutAllowanceMm)[0]; return <tr key={it.id} className="border-b border-slate-800"><td className="p-2 text-white">{it.facadeName}</td><td className="p-2 text-sky-300">{estimate?.valid ? estimate.rows.map(row => <div key={row.position || "estimate"}>{row.position && `${row.position}: `}{row.widthMm} × {row.heightMm} mm × {row.quantity} adet</div>) : "Ölçü kontrolü gerekli"}</td><td className="p-2 text-amber-300">{selectedDocumentReference(it) ? "WinNice örnek profil listesi (aşağıda)" : it.mechType === "giyotin" ? `Yatay ray: ${Number(it.widthCm)*10} mm • Yan kılavuz: ${Number(it.heightCm)*10} mm` : `Üst/alt: ${Number(it.widthCm)*10} mm • Dikme: ${Number(it.heightCm)*10} mm`}</td></tr>; })}</tbody></table></div><div className="space-y-3"><h4 className="text-xs font-extrabold uppercase tracking-wide text-amber-400">Stok boyuna göre tahmini profil yerleşimi ({workshopSettings.sawKerfMm} mm testere payı dahil)</h4>{(Array.isArray(cuttingQuote?.items) ? cuttingQuote.items : []).map(it=>{const plans=profileCutPlans(it);return <div key={it.id+"-plan"} className="rounded-xl border border-slate-800 overflow-hidden"><div className="px-3 py-2 bg-slate-950 text-white text-xs font-bold">{it.facadeName} — mm cinsinden kesim yerleşimi</div><div className="overflow-x-auto"><table className="w-full text-[11px]"><thead className="text-slate-400"><tr><th className="text-left p-2">Profil grubu</th><th className="text-left p-2">Kesimler (mm)</th><th className="text-right p-2">Stok boy / adet</th><th className="text-right p-2">Tahmini fire</th></tr></thead><tbody>{!plans.length && <tr><td colSpan={4} className="p-2 text-amber-300">Geçersiz veya çok büyük ölçü/adet; profil planı elle kontrol edilmeli.</td></tr>}{plans.map(pl=>{const stockLength=selectedDocumentReference(it)?documentStockMm(pl.name.split(" · ")[0])||6000:6000;const r=optimizeProfileCutsLib(pl.lengths,{stockLength,kerfMm:workshopSettings.sawKerfMm,cutAllowanceMm:workshopSettings.cutAllowanceMm,maxScrapLengthMm:workshopSettings.maxScrapLengthMm});return <tr key={pl.name} className="border-t border-slate-800"><td className="p-2 text-slate-200">{pl.name}</td><td className="p-2 text-sky-300">{pl.lengths.join(" + ")} mm</td><td className="p-2 text-right text-white">{r.unplaced.length ? "Standart boya sığmaz" : `${stockLength} mm × ${r.bars.length}`}</td><td className="p-2 text-right text-amber-300">{r.unplaced.length ? "Plan doğrulanmalı" : `${r.wastePct.toFixed(1)}% (${Math.round(r.waste)} mm)`}</td></tr>})}</tbody></table></div></div>})}<p className="text-[10px] text-slate-500">Referans stok boyları alüminyum sipariş örneklerinden alınır (6/6,5/7 m); adetler cephe bazında tahmini olup toplu satın alma hesabı değildir. Testere payı ve uç açıları doğrulanmadan kesime başlanmaz. Fire oranı %{workshopSettings.scrapRatePct}, maksimum fire {workshopSettings.maxScrapLengthMm} mm. Profil sistemine göre kanal/bağlantı payları atölyede kontrol edilmelidir.</p></div><div className="flex flex-wrap gap-2"><button type="button" disabled={manufacturingBusy} onClick={() => outputManufacturingForm("pdf")} className="px-4 py-3 rounded-xl bg-sky-500 text-slate-950 text-xs font-bold disabled:opacity-60">{manufacturingBusy?"Hazırlanıyor…":"İmalat PDF indir"}</button><button type="button" disabled={manufacturingBusy} onClick={() => outputManufacturingForm("print")} className="px-4 py-3 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold disabled:opacity-60">İmalat Formu Yazdır</button></div></div></div>}
+      {liveCuttingQuote && hasFeature("cut_list") && <ManualManufacturingPanel key={liveCuttingQuote.id} quote={liveCuttingQuote} workshop={workshopSettings} busy={manufacturingBusy} readOnly={Boolean(adminSupportFirm)} onClose={closeOverlay} onSave={saveManualManufacturing} onExport={outputManufacturingForm} />}
+
 
       {/* ==================================================================== */}
       {/* RENKLİ TEK SAYFA DİKEY A4 (210mm x 297mm) PDF ÖNİZLEME & YAZDIRMA    */}
@@ -5717,7 +5763,7 @@ export default function App() {
 
                 <div className="relative z-10 space-y-2.5 flex-none quote-document-flow" data-quote-flow>
                   {/* 1. ÜST ANTET */}
-                  <div className="quote-antet grid items-start gap-3 border-b-2 border-[#a5c9be] pb-2" style={{gridTemplateColumns:"minmax(0,1fr) auto minmax(0,1fr)"}}>
+                  <div className="quote-antet grid items-start gap-3 border-b-2 border-[#a5c9be] pb-2" style={{gridTemplateColumns:"minmax(0,1fr) minmax(180px,34%) minmax(0,1fr)"}}>
                     <div className="text-[10.5px] leading-snug min-w-0 break-words">
                       <div className="text-base font-black tracking-tight text-slate-950 uppercase">
                         {pdfCompany.companyName}
@@ -5729,12 +5775,12 @@ export default function App() {
                       <div className="text-[9.5px] text-slate-500">{pdfCompany.address}</div>
                     </div>
 
-                    <div className="text-center pt-1">
-                      <div className="text-lg font-black tracking-wider text-slate-900">
+                    <div className="quote-antet-center text-center pt-1">
+                      <div className="quote-antet-title text-lg font-black tracking-wider text-slate-900">
                         {pdfOutputMode === "site" ? "ÜRETİM ÇIKTISI" : "TEKLİF FORMU"}
                       </div>
                       <div className="text-xs font-bold text-slate-600">{pdfDisplayQuote.date}</div>
-                      <div className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-[#e2efea] border border-[#b6d1c7] text-[10px] font-extrabold text-[#2d5c50]">
+                      <div className={`quote-antet-code mt-0.5 px-2.5 py-0.5 rounded-full bg-[#e2efea] border border-[#b6d1c7] text-[10px] font-extrabold text-[#2d5c50] ${String(pdfDisplayQuote.orderCode || "").length > 22 ? "quote-antet-code-long" : ""}`}>
                         {pdfDisplayQuote.orderCode}
                       </div>
                       {pdfOutputMode === "site" && <div className="site-output-badge">ŞANTİYE / ÜRETİM ÇIKTISI</div>}
@@ -5963,9 +6009,9 @@ export default function App() {
                     </div>
                   ))}
 
-                  <div className="mt-auto flex-none flex justify-between items-center text-[8.5px] text-slate-400">
-                    <span>{pdfCompany.companyName} • Cametrik Cam Balkon Yazılımı</span>
-                    <span>Sayfa {pageIndex + 1} / {pdfPages.length}</span>
+                  <div className="quote-document-footer mt-auto flex-none flex justify-between items-center text-[8.5px] text-slate-500">
+                    <span className="quote-footer-company">{pdfCompany.companyName} • Cametrik Cam Balkon Yazılımı</span>
+                    <span className="quote-footer-page">Sayfa {pageIndex + 1} / {pdfPages.length}</span>
                   </div>
                 </div>
               </div>
@@ -6025,7 +6071,7 @@ export default function App() {
                     <div className="p-3">
                       <div className="font-bold text-slate-500">CAD MOTORU</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">Cametrik CAD</div>
-                      <div className="text-slate-600 mt-0.5">Sayfa {pageIndex + 1} / {pdfPages.length}</div>
+                      <div className="quote-footer-page text-slate-600 mt-0.5">Sayfa {pageIndex + 1} / {pdfPages.length}</div>
                     </div>
                   </div>
                 </div>
@@ -6044,9 +6090,9 @@ export default function App() {
               className="print-pdf-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold shadow-lg transition"
             >
               <Printer className="w-4 h-4" />
-              {pdfBusy ? "PDF hazırlanıyor…" : preparedPdf ? "PDF dosyasını paylaş / indir" : `PDF hazırla (${pdfPages.length} Sayfa)`}
+              {pdfBusy ? "PDF hazırlanıyor…" : preparedPdf ? quoteNativeShareAvailable ? "Hazır PDF’yi paylaş" : "PDF indir" : `PDF hazırla (${pdfPages.length} Sayfa)`}
             </button>
-            {preparedPdf && !pdfOverflowPages.length && <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={() => { try { assertQuoteDocumentFits(document); downloadPdfFile(preparedPdf); } catch { setPdfStatus("A4 içeriği sığmıyor; PDF indirilmedi."); } }}><Download className="inline w-4 h-4 mr-1" /> PDF İndir</button>}
+            {preparedPdf && quoteNativeShareAvailable && !pdfOverflowPages.length && <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={() => { try { assertQuoteDocumentFits(document); downloadPdfFile(preparedPdf); setPdfStatus("PDF indirme başlatıldı. Dosyayı İndirilenler’den ekleyin."); } catch { setPdfStatus("PDF indirilemedi. İçeriği ve tarayıcı izinlerini kontrol edip tekrar deneyin."); } }}><Download className="inline w-4 h-4 mr-1" /> PDF İndir</button>}
             <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
             <button
               type="button"

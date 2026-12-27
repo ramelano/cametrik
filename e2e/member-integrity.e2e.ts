@@ -94,10 +94,13 @@ test("long customer PDF paginates and site output excludes commercial informatio
   expect(new URL(href!).pathname).toBe("/");
   expect(decodeURIComponent(href!)).not.toContain("905550001122");
   await page.getByRole("button",{name:/PDF hazırla/}).click();
-  await expect(page.getByRole("button",{name:"PDF İndir",exact:true})).toBeVisible({timeout:60000});
-  const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"PDF İndir",exact:true}).click()]);
+  await expect(page.getByRole("button",{name:/^PDF [İi]ndir$/})).toBeVisible({timeout:60000});
+  const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:/^PDF [İi]ndir$/}).click()]);
   const file=await fs.readFile((await download.path())!);
   expect(file.subarray(0,4).toString()).toBe("%PDF");
+  expect(download.suggestedFilename()).toContain("SANTIYE_URETIM_");
+  expect(file.toString("latin1")).toContain("/MediaBox [0 0 595.28 841.89]");
+  expect(file.toString("latin1")).toContain("/ToUnicode");
 });
 test("partial installment remains collectible and selected job report CSV is the job report",async({page})=>{
   const quote={id:"q1",orderCode:"QA-1",customerName:"SENTETİK",status:"approved",date,projectTitle:"QA",vatIncluded:true,vatRate:10,discountPercent:0,items:[{...facade(1),widthCm:100,heightCm:100,unitPrice:10000}]};
@@ -120,4 +123,28 @@ test("partial installment remains collectible and selected job report CSV is the
   const csv=await fs.readFile((await download.path())!,"utf-8");
   expect(csv).toContain("QA-1"); expect(csv).toContain("Kayıtlı maliyet");
   expect(csv).not.toContain("Brüt para girişleri");
+});
+
+test("preliminary glass rows cannot be issued or shared until the actual row is independently verified",async({page})=>{
+ await seed(page,{"marhlab.tenant.qa.glass-orders":[{id:"synthetic",orderCode:"CAMQA001",customerName:"SENTETIK",orderStatus:"draft",unitPriceOverride:1000,lines:[{id:"line1",widthMm:3460,heightMm:913,quantity:9,glassColor:"Şeffaf",glassFeature:"8mm Temperli",note:"QA",holeNote:"",measureSource:"estimate"}]}]});
+ await page.goto("/#/member/glass");
+ await page.getByText("CAMQA001",{exact:true}).click();
+ const editor=page.locator("#glass-order-editor");
+ await expect(editor).toBeVisible();
+ const confirm=editor.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/);
+ await expect(confirm).toBeDisabled();
+ await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
+ await expect(editor.getByRole("button",{name:/Tahmini kontrol PDF indir/})).toBeVisible();
+ await editor.getByText("Gerçek kesim ölçülerini gir / doğrula",{exact:true}).click();
+ await expect(editor.getByLabel("Gerçek EN (mm)",{exact:true})).toHaveValue("");
+ await editor.getByLabel("Gerçek EN (mm)",{exact:true}).fill("3344");
+ await editor.getByLabel("Gerçek BOY (mm)",{exact:true}).fill("852");
+ await editor.getByLabel("Gerçek ADET",{exact:true}).fill("6");
+ await editor.getByLabel(/Gerçek teknik kaynak/).fill("SENTETİK imalat fişi");
+ await editor.getByRole("button",{name:/Bu gerçek ölçü satırını doğrula/}).click();
+ await expect(confirm).toBeEnabled(); await confirm.check();
+ await expect(editor.getByText("✓ Ölçüler bu oturumda onaylandı")).toBeVisible();
+ await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).fill("3345");
+ await expect(confirm).toBeDisabled();
+ await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
 });

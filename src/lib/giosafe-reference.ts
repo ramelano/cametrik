@@ -41,6 +41,11 @@ const documents = [
   {id:"giosafe-3250x2200-3-4+12+4-v1", widthCm:325, heightCm:220,
     glass:[{position:"Üst ve orta kanat",widthMm:3094,heightMm:652,perSystem:2},{position:"Alt açılır kanat",widthMm:3100,heightMm:654,perSystem:1}],
     profiles:[3228,3220,2027,2026,1314,1314,1314,672,698,692,656,3061,3066,3066,3072,3072,3189]},
+  // Matching Winnice cam/imalat forms received 27.12.2026. The source lists
+  // three identical systems; counts below are per system, not size formulae.
+  {id:"giosafe-3500x2800-3-4+12+4-v1", widthCm:350, heightCm:280,
+    glass:[{position:"Üst ve orta kanat",widthMm:3344,heightMm:852,perSystem:2},{position:"Alt açılır kanat",widthMm:3350,heightMm:854,perSystem:1}],
+    profiles:[3478,3470,2627,2626,1714,1714,1714,872,898,892,856,3311,3316,3316,3322,3322,3439]},
   {id:"giosafe-2800x2300-3-4+12+4-v1", widthCm:280, heightCm:230,
     glass:[{position:"Üst kanat",widthMm:2644,heightMm:686,perSystem:1},{position:"Orta kanat",widthMm:2644,heightMm:685,perSystem:1},{position:"Alt açılır kanat",widthMm:2650,heightMm:687,perSystem:1}],
     profiles:[2778,2770,2127,2126,1381,1381,1381,706,732,725,689,2611,2616,2616,2622,2622,2739]},

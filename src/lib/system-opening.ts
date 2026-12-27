@@ -1,3 +1,4 @@
+import { calibratedGioSafeDraft } from "./giosafe-calibrated-draft";
 import { documentReferenceProfiles, selectedDocumentReference, type ReferenceItem } from "./document-reference";
 // Cam balkon sistemlerinin gerçek açılım mantığı: giyotin dikey, katlanır/sürme yatay.
 
@@ -115,6 +116,8 @@ export function profileCutPlans(item: ReferenceItem) {
     if (!selectedDocumentReference(item)) return [];
     return documentReferenceProfiles(item).map(([code,name,length,perSystem]) => ({name:`${code} · ${name}`, lengths:repeat(Array(perSystem).fill(length))}));
   }
+  const calibrated = calibratedGioSafeDraft(item);
+  if (calibrated) return calibrated.profiles.map(([code,name,length,perSystem])=>({name:`${code} · ${name}`,lengths:repeat(Array(perSystem).fill(length))}));
   if (isGiyotin(item.mechType)) {
     return [
       { name: "Kasa üst / alt ray", lengths: repeat([w, w]) },

@@ -154,3 +154,67 @@ html .lg-root.app-ui-shell .ml-pdf-options {
     display: block !important; padding: 20mm; color: #000; font-weight: 700;
   }
 }
+
+/* These A4-only rules also survive computed-style inlining into the raster
+   export. A fixed document grid must not depend on the phone viewport. */
+.a4-sheet .quote-antet-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  line-height: 1.25;
+}
+.a4-sheet .quote-antet-title { white-space: nowrap; overflow-wrap: normal; }
+.a4-sheet .quote-antet-code,
+.a4-sheet .site-output-badge {
+  display: block;
+  flex: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  line-height: 1.35;
+  letter-spacing: normal;
+  margin-top: 0;
+}
+.a4-sheet .quote-antet-code-long {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  font-size: 9px;
+}
+.a4-sheet .quote-cad-heading-band {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+  line-height: 1.35;
+}
+.a4-sheet .quote-cad-heading-main {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.a4-sheet .quote-cad-heading-number,
+.a4-sheet .ml-cad-heading {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.a4-sheet .quote-cad-heading-details {
+  display: block;
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.a4-sheet .quote-document-footer { gap: 12px; line-height: 1.4; }
+.a4-sheet .quote-footer-company { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.a4-sheet .quote-footer-page {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-variant-numeric: tabular-nums;
+}

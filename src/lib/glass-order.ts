@@ -1,3 +1,4 @@
+import { calibratedGioSafeDraft } from "./giosafe-calibrated-draft";
 import { selectedDocumentReference, documentReferenceRows, documentReferenceGlassFeature } from "./document-reference";
 import { glassLineFieldErrors } from "./form-validation";
 // Cam siparişi: ölçü, m², camcı alış maliyeti, borç bakiyesi ve paylaşım metni.
@@ -32,6 +33,9 @@ export type GlassOrderLine = {
   glassFeature: string;
   holeNote: string;
   note: string;
+  /** Missing metadata denotes an old or unverified row, never an exact cut. */
+  measureSource?: "estimate" | "document" | "manual";
+  measureReview?: { fingerprint: string; quoteFingerprint: string; evidence: string };
 };
 
 export type QuoteGlassItem = {
@@ -155,6 +159,11 @@ export function calcGlassM2(widthMm: number, heightMm: number, quantity: number)
 
 export function lineM2(line: Pick<GlassOrderLine, "widthMm" | "heightMm" | "quantity">): number {
   return calcGlassM2(line.widthMm, line.heightMm, line.quantity);
+}
+
+/** Technical sum without per-row billing rounding. Historic cost calculation stays unchanged. */
+export function rawGlassAreaM2(lines: GlassOrderLine[]): number {
+  return lines.reduce((sum,line)=>sum+Math.max(0,Number(line.widthMm)||0)*Math.max(0,Number(line.heightMm)||0)*Math.max(0,Number(line.quantity)||0),0)/1e6;
 }
 
 export function summarizeGlassLines(lines: GlassOrderLine[]) {
@@ -320,6 +329,8 @@ export function emptyGlassLine(partial: Partial<GlassOrderLine> = {}): GlassOrde
     glassFeature: partial.glassFeature || "8mm Temperli",
     holeNote: partial.holeNote || "",
     note: partial.note || "",
+    ...(partial.measureSource ? { measureSource: partial.measureSource } : {}),
+    ...(partial.measureReview ? { measureReview: partial.measureReview } : {}),
   };
 }
 
@@ -387,14 +398,16 @@ export function quoteGlassEstimates(items: unknown, allowanceMm: unknown) {
     const cut = explainGlassCut(item.widthCm, item.heightCm, item.panels, allowanceMm, item.mechType);
     const copies = item.quantity == null ? 1 : Number(item.quantity);
     const reference = selectedDocumentReference(item);
+    const calibrated = !reference && !item.glassReferenceId ? calibratedGioSafeDraft(item) : undefined;
     const reason = item.glassReferenceId && !reference
       ? "Seçilen belge referansı bu yapılandırmayla eşleşmiyor. Referansı kaldırın veya ölçüleri elle doğrulayın."
-      : (!reference ? cut.reason : "") || (!Number.isSafeInteger(copies) || copies < 1 || !Number.isSafeInteger(copies * cut.panels)
+      : (!reference && !calibrated ? cut.reason : "") || (!Number.isSafeInteger(copies) || copies < 1 || !Number.isSafeInteger(copies * cut.panels)
       ? "Cephe adedi ve toplam cam adedi pozitif tam sayı olmalıdır." : "");
     const rows: Array<{position:string; widthMm:number; heightMm:number; quantity:number}> = reason ? [] : reference
       ? documentReferenceRows(item)
+      : calibrated ? calibrated.glass.map(row=>({position:row.position,widthMm:row.widthMm,heightMm:row.heightMm,quantity:row.perSystem*copies}))
       : [{position:"", widthMm:cut.widthMm, heightMm:cut.heightMm, quantity:cut.panels * copies}];
-    return { item, cut, copies, reference, rows, valid: !reason && rows.length > 0, reason: reason || (!rows.length ? "Referans için cephe adedi girin." : "") };
+    return { item, cut, copies, reference, calibrated, rows, valid: !reason && rows.length > 0, reason: reason || (!rows.length ? "Referans için cephe adedi girin." : "") };
   });
 }
 
@@ -420,6 +433,7 @@ export function buildGlassLinesFromQuoteItems(
       glassFeature: spec.glassFeature,
       holeNote: String(item.holeNote || item.hole || "").trim(),
       note: [facade, row.position].filter(Boolean).join(" · "),
+      measureSource: reference ? "document" : "estimate",
     }));
   }
   return lines;
@@ -455,6 +469,7 @@ export function applyQuoteToGlassOrder(
     const lines = buildGlassLinesFromQuoteItems(quote.items, workshop, { prices: options.prices });
     if (lines.length) next.lines = lines; // Invalid estimates never erase existing measurements.
   }
+  if (order.quoteId !== next.quoteId) next.lines = next.lines.map(({measureReview: _review,...line})=>line);
   return resetDraftPriceOnSpecificationChange(order, next);
 }
 
@@ -536,7 +551,7 @@ export function duplicateGlassOrder(order: GlassOrder, existing: GlassOrder[], n
     unitPriceOverride: null,
     createdAt: now,
     updatedAt: now,
-    lines: (order.lines || []).map((line) => ({ ...line, id: crypto.randomUUID() })),
+    lines: (order.lines || []).map(({measureReview: _review, ...line}) => ({ ...line, id: crypto.randomUUID() })),
     isDeleted: false,
   };
 }
@@ -559,7 +574,7 @@ function frozenGlassOrderFields(order: GlassOrder) {
  * return-to-draft (unpaid only), or one-time legacy rate correction. */
 export function glassOrderMutationProblem(previous: GlassOrder, next: GlassOrder, payments: GlassOrderPayment[], intent: "normal" | "return" | "legacy-price" = "normal"): string | null {
   if (previous.id !== next.id) return "Sipariş kimliği değiştirilemez.";
-  if (previous.orderStatus === "draft") return null;
+  if (previous.orderStatus === "draft") return next.orderStatus !== "draft" && !glassOrderMeasurementsVerified(next) ? "Önce gerçek kesim ölçülerini satır satır doğrulayın." : null;
   const paid = paidAmount(payments, previous.id);
   if (next.isDeleted) return "Verilmiş sipariş silinemez.";
   if (next.orderStatus === "draft") {
@@ -588,22 +603,98 @@ export function glassSupplierOrderReady(order: Pick<GlassOrder, "lines">) {
   return order.lines.length > 0 && order.lines.every(line => Object.values(glassLineFieldErrors(line)).every(message => !message));
 }
 
-/** Session-only production review. No cloud schema or historical status changes. */
+/** A fingerprint binds actual measurements to the source configuration, not sale price. */
+export function quoteGlassSourceFingerprint(quote: QuoteGlassSource | null | undefined, allowanceMm: number): string {
+  if (!quote?.id || !Array.isArray(quote.items) || !quote.items.length) return "";
+  return JSON.stringify([quote.id, allowanceMm, quote.items.map(item => [
+    item.widthCm, item.heightCm, item.panels, item.quantity, item.seriesId, item.seriesName, item.mechType,
+    item.glassType, item.glassColor, item.glassFeature, item.glassShortLabel, item.glassReferenceId, item.aluminumColor,
+    item.motorized, item.openingDirection, item.angleDeg, item.facadeName, item.hole, item.holeNote
+  ])]);
+}
+
+function glassLineReviewFingerprint(order: Pick<GlassOrder, "id" | "quoteId">, line: GlassOrderLine) {
+  return JSON.stringify([order.id, order.quoteId, line.id, line.widthMm, line.heightMm, line.quantity,
+    line.glassColor, line.glassFeature, line.note, line.holeNote, line.measureSource]);
+}
+
+export const UNVERIFIED_GLASS_WARNING = "TAHMİNİ / DOĞRULANMAMIŞ ÖLÇÜLER · KESİM YAPMAYIN";
+
+/** The user must enter actual values independently (no estimate fields are prefilled).
+ * Evidence is the user's named document/measurement source, not manufacturer certification. */
+export function reviewGlassLine(order: GlassOrder, line: GlassOrderLine, actual: {
+  widthMm: number; heightMm: number; quantity: number; evidence: string;
+}, quoteFingerprint: string): GlassOrderLine | null {
+  if (order.orderStatus !== "draft" || (order.quoteId && !quoteFingerprint)) return null;
+  const evidence = String(actual.evidence || "").trim().slice(0, 300);
+  if (evidence.length < 5) return null;
+  const next: GlassOrderLine = {...line, widthMm: actual.widthMm, heightMm: actual.heightMm,
+    quantity: actual.quantity, measureSource: "manual"};
+  if (!glassSupplierOrderReady({lines:[next]})) return null;
+  return {...next, measureReview: { fingerprint: glassLineReviewFingerprint(order, next), quoteFingerprint, evidence }};
+}
+
+/** A previously selected, exact configuration reference can be acknowledged without
+ * re-entering its dimensions, but changed or generic rows cannot borrow that source. */
+export function reviewGlassDocumentLine(order: GlassOrder, line: GlassOrderLine, quote: QuoteGlassSource | null | undefined, allowanceMm: number): GlassOrderLine | null {
+  if (order.orderStatus !== "draft" || line.measureSource !== "document" || quote?.id !== order.quoteId) return null;
+  const source = quoteGlassSourceFingerprint(quote,allowanceMm);
+  if (!source) return null;
+  const expected = quoteGlassEstimates(quote?.items,allowanceMm).flatMap(({item,rows,reference,valid}) => !reference || !valid ? [] : rows.map(row=>({
+    widthMm:row.widthMm,heightMm:row.heightMm,quantity:row.quantity,glassColor:"Şeffaf+Füme",
+    glassFeature:documentReferenceGlassFeature(item),holeNote:String(item.holeNote||item.hole||"").trim(),
+    note:[String(item.facadeName||"").trim(),row.position].filter(Boolean).join(" · "),
+    id:String(item.glassReferenceId)
+  })));
+  const match = expected.find(row=>row.widthMm===line.widthMm && row.heightMm===line.heightMm && row.quantity===line.quantity &&
+    row.glassColor===line.glassColor && row.glassFeature===line.glassFeature && row.holeNote===line.holeNote && row.note===line.note);
+  if (!match || !glassSupplierOrderReady({lines:[line]})) return null;
+  return {...line,measureReview:{fingerprint:glassLineReviewFingerprint(order,line),quoteFingerprint:source,evidence:"Seçilen birebir belge: "+match.id}};
+}
+
+export function glassLineReviewReady(order: Pick<GlassOrder, "id" | "quoteId">, line: GlassOrderLine, quoteFingerprint?: string): boolean {
+  const review = line.measureReview;
+  return !!review && (line.measureSource === "manual" || line.measureSource === "document") && review.evidence.trim().length >= 5 &&
+    glassSupplierOrderReady({lines:[line]}) && review.fingerprint === glassLineReviewFingerprint(order,line) &&
+    (!order.quoteId || !!review.quoteFingerprint) &&
+    (quoteFingerprint === undefined || review.quoteFingerprint === quoteFingerprint);
+}
+
+/** The optional fingerprint is supplied by current quote context on every draft final action.
+ * Omitted only for offline/historical document warning computation; never a draft issue gate. */
+export function glassOrderMeasurementsVerified(order: GlassOrder, quoteFingerprint?: string): boolean {
+  return glassSupplierOrderReady(order) && order.lines.every(line => glassLineReviewReady(order,line,quoteFingerprint)) &&
+    new Set(order.lines.map(line=>line.measureReview?.quoteFingerprint)).size === 1;
+}
+
+export function glassOrderCurrentMeasurementsVerified(order: GlassOrder, quote: QuoteGlassSource | null | undefined, allowanceMm: number): boolean {
+  if (order.orderStatus !== "draft") return glassOrderMeasurementsVerified(order);
+  if (!order.quoteId) return glassOrderMeasurementsVerified(order,"");
+  const source = quoteGlassSourceFingerprint(quote,allowanceMm);
+  if (!source || quote?.id !== order.quoteId) return false;
+  const items = quote?.items || [];
+  const count = items.reduce((sum,item)=>sum+Number(item.panels)*Number(item.quantity??1),0);
+  return Number.isSafeInteger(count) && count > 0 && summarizeGlassLines(order.lines).totalQty === count &&
+    glassOrderMeasurementsVerified(order,source);
+}
+
+/** Session-only final production acknowledgement in addition to persisted row reviews. */
 export function glassOrderReviewFingerprint(order: GlassOrder) {
   return JSON.stringify([order.id, order.orderCode, order.quoteId, order.quoteCode, order.projectTitle,
     order.jobName, order.deliveryDate, order.notes, order.lines.map(line => [line.id, line.widthMm,
-      line.heightMm, line.quantity, line.glassColor, line.glassFeature, line.note, line.holeNote])]);
+      line.heightMm, line.quantity, line.glassColor, line.glassFeature, line.note, line.holeNote, line.measureSource, line.measureReview])]);
 }
 
 export function glassOrderCanIssue(order: GlassOrder, approved: string | null) {
-  return glassSupplierOrderReady(order) && approved === glassOrderReviewFingerprint(order);
+  return glassOrderMeasurementsVerified(order) && approved === glassOrderReviewFingerprint(order);
 }
 
 export function formatGlassWhatsApp(order: GlassOrder, prices: GlassSupplierPrice[], companyName = ""): string {
   const cost = calcGlassOrderCost(order, prices);
   const lines = [
     companyName ? `*${companyName}*` : "*Cametrik*",
-    "*CAM SİPARİŞİ*",
+    glassOrderMeasurementsVerified(order) ? "*CAM SİPARİŞİ*" : "*CAM ÖLÇÜ TASLAĞI*",
+    glassOrderMeasurementsVerified(order) ? "" : "*" + UNVERIFIED_GLASS_WARNING + "*",
     `Sipariş: ${order.orderCode}`,
     order.quoteCode ? `İş referansı: ${order.quoteCode}` : "",
     order.projectTitle || order.jobName ? `Proje: ${order.projectTitle || order.jobName}` : "",
@@ -627,6 +718,14 @@ export function glassWhatsAppUrl(order: GlassOrder, prices: GlassSupplierPrice[]
   return `https://wa.me/${digits}?text=${encodeURIComponent(formatGlassWhatsApp(order, prices, companyName))}`;
 }
 
+/** Opens only an editable WhatsApp message. No PDF can be attached through
+ * wa.me, and order/quote free text may contain private customer details. */
+export function glassPdfWhatsAppUrl(supplierWhatsapp = "") {
+  const digits = normalizeWhatsAppDigits(supplierWhatsapp);
+  const text = "Merhaba, cam siparişi PDF belgesini ekliyorum. Lütfen ölçüleri ve cam özelliklerini kontrol eder misiniz?";
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+}
+
 export function normalizeGlassLine(value: unknown): GlassOrderLine {
   const src = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   return emptyGlassLine({
@@ -638,6 +737,12 @@ export function normalizeGlassLine(value: unknown): GlassOrderLine {
     glassFeature: typeof src.glassFeature === "string" ? src.glassFeature : "8mm Temperli",
     holeNote: typeof src.holeNote === "string" ? src.holeNote : "",
     note: typeof src.note === "string" ? src.note : "",
+    ...(src.measureSource === "estimate" || src.measureSource === "document" || src.measureSource === "manual" ? {measureSource:src.measureSource} : {}),
+    ...(src.measureReview && typeof src.measureReview === "object" && !Array.isArray(src.measureReview) &&
+      typeof (src.measureReview as Record<string,unknown>).fingerprint === "string" &&
+      typeof (src.measureReview as Record<string,unknown>).quoteFingerprint === "string" &&
+      typeof (src.measureReview as Record<string,unknown>).evidence === "string"
+      ? {measureReview:src.measureReview as GlassOrderLine["measureReview"]} : {}),
   });
 }
 
