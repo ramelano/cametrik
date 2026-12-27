@@ -43,7 +43,7 @@ export function QuoteMoney({ total, net, marginPct }: { total: number; net: numb
         <b className="block text-base font-black text-white">₺{Number(total || 0).toLocaleString("tr-TR")}</b>
       </div>
       <div className="min-w-0">
-        <div className="text-[10px] uppercase tracking-wide text-slate-500">Tahmini net kazanç</div>
+        <div className="text-[10px] uppercase tracking-wide text-slate-500">Atölye tahmini kazanç (KDV hariç)</div>
         <span className={`block text-sm font-extrabold leading-tight ${net >= 0 ? "text-emerald-300" : "text-rose-300"}`}>₺{Number(net || 0).toLocaleString("tr-TR")}</span>
         <span className={`block text-[11px] font-bold ${net >= 0 ? "text-emerald-300" : "text-rose-300"}`}>%{Number(marginPct || 0).toLocaleString("tr-TR")}</span>
       </div>

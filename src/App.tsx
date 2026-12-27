@@ -39,6 +39,7 @@ import { createReceiptApi } from "./finance/receipts";
 import "./finance/finance.css";
 import { friendlyErrorMessage } from "./lib/friendly-error";
 import { calcQuoteTotals as calcQuoteTotalsPure } from "./lib/pricing";
+import { studioProfit, quoteNetSales, planStudioTargetPrices } from "./lib/studio-profit";
 import { applyProfitMargin, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
 import { optimizeProfileCuts as optimizeProfileCutsLib } from "./lib/cutting";
 import { estimateQuoteProfit, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
@@ -2653,7 +2654,8 @@ export default function App() {
   };
   const calcQuoteTotals = (items, discount = 0, vat = false) => calcQuoteTotalsPure(items, discount, vat, firmSettings.vatRate);
 
-  const quoteTotal = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, q?.vatRate ?? firmSettings.vatRate).grandTotal;
+  const quoteTotalsOf = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, q?.vatRate ?? firmSettings.vatRate);
+  const quoteTotal = (q) => quoteTotalsOf(q).grandTotal;
   const openGlassOrderFromQuote = (quote) => {
     if (!quote?.id) return;
     const existing = findLiveGlassOrderForQuote(glassOrders, quote.id);
@@ -2678,6 +2680,39 @@ export default function App() {
   const financialSummary = useMemo(() => {
     return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, quotes.find(q => q.id === editingQuoteId)?.vatRate ?? firmSettings.vatRate);
   }, [effectiveItems, discountPercent, vatIncluded, firmSettings.vatRate, quotes, editingQuoteId]);
+
+  const studioCostSummary = studioProfit(effectiveItems, SYSTEM_SERIES, {
+    glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850), travelCost, teamSize, workDays,
+    dailyAllowance: Number(firmSettings.dailyAllowance || 0),
+  }, financialSummary);
+
+  const applyTargetProfit = () => {
+    if (effectiveItems.some(item => quoteItemFieldErrors(item).some(error => error.field !== "unitPrice"))) {
+      showToast("Hedef kârı uygulamak için teklif kalemlerinin ölçü ve adetlerini kontrol edin.", "warning");
+      return;
+    }
+    if (![travelCost, teamSize, workDays, firmSettings.dailyAllowance].every(value => Number.isFinite(Number(value)) && Number(value) >= 0) || Number(teamSize) < 1 || Number(workDays) < 1) {
+      showToast("Yol ve ekip maliyeti, eleman sayısı ve montaj süresini kontrol edin.", "warning");
+      return;
+    }
+    const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, Number(targetProfit), Number(discountPercent));
+    if (!plan) {
+      showToast("Hedef kâr hesaplanamadı. Ölçüleri, maliyeti, hedefi ve %0–60 iskonto oranını kontrol edin.", "warning");
+      return;
+    }
+    if (!basketItems.length) setCustomUnitPrice(Number(plan.items[0].unitPrice));
+    else {
+      const prices = new Map(plan.items.map(item => [item.id, Number(item.unitPrice)]));
+      setBasketItems(prev => prev.map(item => {
+        const unitPrice = prices.get(item.id);
+        if (unitPrice === undefined) return item;
+        const area = Number(item.widthCm) * Number(item.heightCm) * Number(item.quantity || 1) / 10000;
+        return { ...item, unitPrice, total: Math.round(area * unitPrice) };
+      }));
+      if (editingItemId && prices.has(editingItemId)) setCustomUnitPrice(prices.get(editingItemId));
+    }
+    showToast("Hedef kâr teklif fiyatına uygulandı. İskonto hesaba katıldı; KDV kâra dahil edilmedi.");
+  };
 
   const matchingCustomers = useMemo(() => {
     const q = customerName.trim().toLocaleLowerCase("tr");
@@ -3520,7 +3555,7 @@ export default function App() {
   }, [pdfQuote, firmSettings.vatRate]);
 
   const activeShowcase = SHOWCASE_SYSTEMS[showcaseIndex] || SHOWCASE_SYSTEMS[0];
-  const quoteProfitOf = (q) => estimateQuoteProfit(quoteTotal(q), Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, { aluminumKgPrice: Number(firmSettings.aluminumKgPrice || 0), glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850), workshop: workshopSettings });
+  const quoteProfitOf = (q) => estimateQuoteProfit(quoteNetSales(quoteTotalsOf(q)), Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, { aluminumKgPrice: Number(firmSettings.aluminumKgPrice || 0), glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850), workshop: workshopSettings });
   const visibleQuoteList = (fallbackStatus: "pending" | "approved") => {
     const status = quoteStatusFilter === "all" ? "all" : fallbackStatus;
     return quotes.filter((q) => quoteInFormsFilter(q, status) && quoteMatchesSearch(q, quoteSearch) && quoteMatchesSystem(q, quoteSystemFilter) && (status !== "approved" || approvedStage === "Tümü" || (q.productionStage || "Üretimde") === approvedStage));
@@ -4339,6 +4374,7 @@ export default function App() {
                         </label>
                         <NumericInput
                           {...quoteFieldProps("unitPrice", true)}
+                          min="0" step="0.01"
                           value={customUnitPrice}
                           live fallback={null}
                           onChange={setCustomUnitPrice}
@@ -4443,26 +4479,21 @@ export default function App() {
                   </section>
                   <section className="ml-studio-step" aria-label="Fiyat ve teklif" hidden={studioStep !== 2}>
                   <details className="ml-disclosure"><summary>İç maliyet, ekip ve kâr analizi</summary>
-                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye Mesafe, Ekip Masrafı & Hedef Net Kâr</h3><button onClick={()=>setSiteMode(!siteMode)} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Montaj Süresi (Gün)<NumericInput min="1" value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Toplam Ekip Masrafı <div className="mt-2 text-sm font-bold text-sky-300">₺{(teamSize*workDays*Number(firmSettings.dailyAllowance||0)).toLocaleString("tr-TR")}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Net Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef net kâr ₺ <NumericInput value={targetProfit} onChange={setTargetProfit} className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300">{(()=>{const cost=(activeSeriesObj.baseCostPerM2+Number(firmSettings.glassPricePerM2??850)-850)*currentDraftItem.areaM2+travelCost+teamSize*workDays*Number(firmSettings.dailyAllowance||0);const profit=currentDraftItem.total-cost;return <>Toplam iç maliyet ₺{cost.toLocaleString("tr-TR")} • Net kâr ₺{profit.toLocaleString("tr-TR")} • Net marj %{(currentDraftItem.total?profit/currentDraftItem.total*100:0).toFixed(1)}</>;})()} <span className="text-slate-500">(müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<button onClick={()=>{const costs=(activeSeriesObj.baseCostPerM2+Number(firmSettings.glassPricePerM2??850)-850)*currentDraftItem.areaM2+travelCost+teamSize*workDays*Number(firmSettings.dailyAllowance||0);setCustomUnitPrice(Math.ceil((costs+targetProfit)/Math.max(.01,currentDraftItem.areaM2)));}} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button>}</div></div>
+                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye Mesafe, Ekip Masrafı & Hedef Net Kâr</h3><button onClick={()=>setSiteMode(!siteMode)} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Montaj Süresi (Gün)<NumericInput min="1" value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Toplam Ekip Masrafı <div className="mt-2 text-sm font-bold text-sky-300">₺{(teamSize*workDays*Number(firmSettings.dailyAllowance||0)).toLocaleString("tr-TR")}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Net Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef net kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300" aria-label="Teklif kâr tahmini">Toplam iç maliyet ₺{studioCostSummary.totalCost.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Tahmini kâr ₺{studioCostSummary.profit.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Marj %{studioCostSummary.marginPct.toFixed(1)} <span className="text-slate-500">(KDV hariç; müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<><p className="text-xs text-slate-400">Hedef, teklifin tamamına iskonto sonrası ve KDV hariç uygulanır. Birim fiyatlar kuruşa yuvarlanır.</p><button type="button" onClick={applyTargetProfit} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button></>}</div></div>
                   {(() => {
-                    const yol = Number(travelCost) || 0;
-                    const ekip = Number(teamSize) * Number(workDays) * Number(firmSettings.dailyAllowance || 0);
-                    const sahaToplam = yol + ekip;
-                    const glassPriceAdjustment = Number(firmSettings.glassPricePerM2 ?? 850) - 850;
-                    const malzeme = effectiveItems.reduce((sum, item) => { const series = SYSTEM_SERIES.find((candidate) => candidate.id === item.seriesId) || activeSeriesObj; const area = Number(item.widthCm || 0) * Number(item.heightCm || 0) * Number(item.quantity || 1) / 10000; return sum + (Number(series.baseCostPerM2 || 0) + glassPriceAdjustment) * area; }, 0);
-                    const toplamIcMaliyet = malzeme + sahaToplam;
+                    const { travel: yol, team: ekip, field: sahaToplam, material: malzeme, totalCost: toplamIcMaliyet, netSales: satisTutari, profit: netKar, vat: hesaplananKdv, customerTotal: musteriTutari } = studioCostSummary;
                     const referencePlan=referenceMaterialPlan(effectiveItems,{kerfMm:workshopSettings.sawKerfMm,cutAllowanceMm:workshopSettings.cutAllowanceMm,maxScrapLengthMm:workshopSettings.maxScrapLengthMm});
                     const glassFeatures=new Set(effectiveItems.map(documentReferenceGlassFeature)); const glassRate=glassFeatures.size===1?glassPrices.find(p=>!p.isDeleted && p.glassColor==="Şeffaf+Füme" && p.glassFeature===[...glassFeatures][0])?.pricePerM2:undefined;
                     const referenceCost=referencePlan?materialPreviewCost(referencePlan,glassRate,firmSettings.aluminumKgPrice):null;
                     const precise=(value:number)=>value.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2});
-                    const satisTutari = Number(financialSummary.grandTotal || 0);
-                    const netKar = satisTutari - toplamIcMaliyet;
                     const tl = (value) => Number(value).toLocaleString("tr-TR", { maximumFractionDigits: 0 });
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
-                      <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin</h3>
+                      <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
                       <p className="text-[11px] text-slate-300">Saha gideri (Yol + Ekip): ₺{tl(yol)} + ₺{tl(ekip)} = ₺{tl(sahaToplam)}</p>
                       <p className="text-[11px] text-slate-300">Toplam iç maliyet: ₺{tl(malzeme)} (malzeme) + ₺{tl(sahaToplam)} (saha) = ₺{tl(toplamIcMaliyet)}</p>
-                      <p className="text-[11px] text-slate-300">Kalan net kâr: ₺{tl(netKar)} (müşteriye çıkan tutar ₺{tl(satisTutari)})</p>
+                      <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
+                      <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
+                      <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): ₺{tl(netKar)}</p>
                       {referencePlan && referenceCost && <section className="ml-measure-review space-y-2" aria-label="Belge referanslı malzeme analizi">
                         <strong>Referanslı malzeme analizi</strong>
                         <p>Yalnızca seçilen belge ebatları. Cam maliyeti yuvarlanmamış net alandan hesaplanır; alüminyum kg değerleri sipariş belgesindeki yuvarlanmış ağırlıklardan tahmin edilir.</p>
