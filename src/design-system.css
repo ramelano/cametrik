@@ -36,10 +36,10 @@ html .lg-root.app-ui-shell.lg-light {
   --cf-hover:#e0e5ed;--cf-primary-hover:#064e9c;--cf-danger-well:#fce7ef;--cf-success-well:#e1f6ea;
 }
 html .lg-root.app-ui-shell[data-lg-view="member"] {
-  --ds-member-accent:var(--brand-text-dark,var(--brand));
+  --ds-member-accent:var(--brand-text-selected-dark,var(--brand-text-dark,var(--brand)));
   --ds-member-on:var(--brand-on);
 }
-html .lg-root.app-ui-shell[data-lg-view="member"].lg-light {--ds-member-accent:var(--brand-text-light,var(--brand))}
+html .lg-root.app-ui-shell[data-lg-view="member"].lg-light {--ds-member-accent:var(--brand-text-selected-light,var(--brand-text-light,var(--brand)))}
 html .lg-root.app-ui-shell[data-lg-view="member"][data-design-accent="custom"] {
   --ds-accent:var(--ds-member-accent);--ds-focus:var(--ds-member-accent);
   --ds-selected:rgba(var(--brand-rgb)/.13);
@@ -49,14 +49,6 @@ body:has(.lg-root.app-ui-shell){background:#09090b}
 body:has(.lg-root.app-ui-shell.lg-light){background:#f7f8fa}
 html .lg-root.app-ui-shell::before {background:var(--ds-bg)!important}
 html .lg-root.app-ui-shell::after {display:none!important;animation:none!important}
-html:not([data-lg-wallpaper="custom"]) .lg-root[data-lg-view="member"] .lg-wallpaper {background:var(--ds-bg)!important}
-html:not([data-lg-wallpaper="custom"]) .lg-root[data-lg-view="member"] .lg-wallpaper-scrim {display:none}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.94)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.94)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="az"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.97)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="az"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.97)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="yogun"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.90)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="yogun"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.90)}
 /* Named surfaces, not printable sheets or document contents. */
 html .lg-root.app-ui-shell :is(.lg-glass,.lg-sheet,.member-mobile-dock-panel,.kpi-card,.panel-box,.member-box,.admin-card,.admin-form,.admin-table-wrap,.profile-settings-card,.profile-settings-intro,.profile-session-card,.admin-sidebar,.admin-topbar,.firm-summary-modal,.admin-confirm,.fx-card,.fx-panel,.fx-locked,.ws-card,.ws-kpi,.wc-card,.cf-panel,.cf-draft-card):not(.a4-sheet *, .bg-white *, .print-modal-shell *, .fx-sheet, .fx-sheet *) {
   background:var(--ds-surface)!important;color:var(--ds-text);
@@ -372,6 +364,16 @@ html .lg-root.app-ui-shell .ml-studio-step[hidden],
 html .lg-root.app-ui-shell .ml-settings-panel[hidden]{display:none!important}
 html .lg-root.app-ui-shell :is(.ml-studio-step,.ml-settings-panel){display:grid;gap:16px;min-width:0}
 html .lg-root.app-ui-shell .ml-page-title{font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.03em}
+/* The cookie prompt can also overlay the member appearance screen. Keep it opaque and readable in either theme. */
+html .lg-root.app-ui-shell .mx-cookie{background:var(--ds-surface)!important;color:var(--ds-text)!important;border:1px solid var(--ds-line)!important}
+html .lg-root.app-ui-shell .mx-cookie :is(b,.mx-btn-ghost,.mx-icon-btn){color:var(--ds-text)!important}
+html .lg-root.app-ui-shell .mx-cookie :is(p,small){color:var(--ds-muted)!important}
+html .lg-root.app-ui-shell .mx-cookie a{color:var(--ds-accent)!important;text-decoration:underline}
+html .lg-root.app-ui-shell .mx-cookie :is(.mx-cookie-row,.mx-btn-ghost,.mx-icon-btn){background:var(--ds-raised)!important;border-color:var(--ds-field-border)!important}
+html .lg-root.app-ui-shell .mx-cookie .mx-cookie-row.is-locked{opacity:1}
+html .lg-root.app-ui-shell .mx-cookie .mx-btn-primary{background:var(--ds-accent)!important;color:var(--ds-on)!important;box-shadow:none!important}
+html .lg-root.app-ui-shell[data-design-accent=custom] .mx-cookie .mx-btn-primary{background:var(--brand)!important;color:var(--brand-on)!important}
+html .lg-root.app-ui-shell .mx-cookie :is(.mx-btn,.mx-icon-btn){min-height:44px;min-width:44px;border-radius:12px}
 html .lg-root.app-ui-shell .ml-steps{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin-block:8px 16px}
 html .lg-root.app-ui-shell .ml-steps button{display:flex;align-items:center;justify-content:center;gap:8px;flex:1 1 110px;min-height:44px;padding:8px 12px;border:1px solid var(--ds-field-border);border-radius:12px;background:var(--ds-surface);color:var(--ds-text);font-size:14px;font-weight:650;text-align:center}
 html .lg-root.app-ui-shell .ml-steps button[aria-current]{background:var(--ds-selected);color:var(--ds-accent);border-color:var(--ds-accent)}
