@@ -4,7 +4,9 @@ import { useIdleSession, type IdleEndReason } from "./lib/use-idle-session";
 import IdleSessionWarning from "./components/IdleSessionWarning";
 import { useDesktopNavigation } from "./lib/use-desktop-navigation";
 import RailTooltip from "./components/RailTooltip";
+import { FirmWatermark } from "./components/FirmWatermark";
 import FirmLogoUpload from "./components/FirmLogoUpload";
+import FirmLogo from "./components/FirmLogo";
 import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
@@ -822,42 +824,6 @@ function ShowcaseSystemAnimation({ systemId, openness }) {
 // ============================================================================
 // 3. FİLİGRAN & ISO 128 / TS EN 12519 DİNAMİK VEKTÖREL (SVG) TEKNİK ÇİZİM
 // ============================================================================
-
-function DynamicFirmWatermark({ logoUrl, watermarkText }) {
-  return (
-    <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-0 select-none overflow-hidden">
-      <div className="flex flex-col items-center justify-center opacity-[0.07] text-center">
-        {logoUrl ? (
-          <img
-            src={logoUrl}
-            alt={watermarkText}
-            className="w-32 h-32 object-contain mb-1.5"
-          />
-        ) : (
-          <svg
-            width="84"
-            height="84"
-            viewBox="0 0 100 100"
-            className="mb-1 text-amber-600"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="5"
-          >
-            <polygon points="50,6 92,28 92,72 50,94 8,72 8,28" />
-            <line x1="50" y1="6" x2="50" y2="94" />
-            <line x1="8" y1="28" x2="92" y2="72" />
-          </svg>
-        )}
-        <div className="text-[40px] font-black tracking-[0.14em] text-slate-900 uppercase leading-none">
-          {watermarkText}
-        </div>
-        <div className="text-[10px] font-bold tracking-[0.3em] text-slate-600 uppercase mt-1">
-          CAM BALKON SİSTEMLERİ
-        </div>
-      </div>
-    </div>
-  );
-}
 
 /**
  * ISO 128, TS EN 12519 ve ISO 129-1 Standartlarında Dinamik Vektörel (SVG) Teknik Çizim Bileşeni
@@ -2064,7 +2030,7 @@ export default function App() {
   const [pdfStatus, setPdfStatus] = useState("");
   const [preparedPdf, setPreparedPdf] = useState<File | null>(null);
   const pdfGenerationRef = useRef(0);
-  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode]);
+  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate]);
   const [editingCustomerId, setEditingCustomerId] = useState("");
   const [customerEditForm, setCustomerEditForm] = useState({ name: "", phone: "", address: "" });
 
@@ -3861,17 +3827,7 @@ export default function App() {
             <header className="member-header max-w-[1440px] mx-auto px-3 sm:px-6 pt-4">
               <div className="member-header-card lg-glass lg-nav lg-refract bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
                 <div className="member-brand flex items-center gap-3 min-w-0">
-                  <div className="lg-mark w-11 h-11 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center overflow-hidden shadow-md shrink-0">
-                    {firmSettings.logoUrl ? (
-                      <img
-                        src={firmSettings.logoUrl}
-                        alt={firmSettings.companyName}
-                        className="w-full h-full object-contain p-1"
-                      />
-                    ) : (
-                      <span className="text-sm">{firmInitials(firmSettings.companyName)}</span>
-                    )}
-                  </div>
+                  <FirmLogo src={firmSettings.logoUrl} companyName={firmSettings.companyName} variant="header" decorative />
                   <div>
                     <div className="font-extrabold text-sm text-white leading-tight">
                       {headerCompanyName(firmSettings, adminFirms.find((f) => String(f.username || "").toLowerCase() === String(firmSettings.username || "").toLowerCase()))}
@@ -3988,7 +3944,7 @@ export default function App() {
                     <LogOut className="w-4 h-4" aria-hidden="true" /><span>Çıkış Yap</span>
                   </button>
                   <div className="member-footer-firm" role="group" aria-label={headerCompanyName(firmSettings, adminFirms.find(f => String(f.username || "").toLowerCase() === String(firmSettings.username || "").toLowerCase()))} data-rail-tooltip={headerCompanyName(firmSettings, adminFirms.find(f => String(f.username || "").toLowerCase() === String(firmSettings.username || "").toLowerCase()))}>
-                    <div className="member-footer-logo" aria-hidden="true">{firmSettings.logoUrl ? <img src={firmSettings.logoUrl} alt="" /> : firmInitials(firmSettings.companyName)}</div>
+                    <FirmLogo src={firmSettings.logoUrl} companyName={firmSettings.companyName} variant="sidebar" className="member-footer-logo" decorative />
                     <span className="member-footer-copy">{headerCompanyName(firmSettings, adminFirms.find(f => String(f.username || "").toLowerCase() === String(firmSettings.username || "").toLowerCase()))}</span>
                   </div>
                 </div>
@@ -4675,7 +4631,7 @@ export default function App() {
 
                     {/* Görsel 2 Formatında Renkli Kurumsal Önizleme Kartı */}
                     <div className="bg-white text-slate-900 rounded-xl p-4 shadow-inner space-y-3 text-xs relative overflow-hidden">
-                      <DynamicFirmWatermark
+                      <FirmWatermark
                         logoUrl={brandLogo}
                         watermarkText={firmSettings.watermarkText || firmSettings.companyName}
                       />
@@ -4701,19 +4657,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center font-black text-sm overflow-hidden shadow">
-                            {brandLogo ? (
-                              <img
-                                src={brandLogo}
-                                alt="Logo"
-                                className="w-full h-full object-contain bg-white p-0.5"
-                              />
-                            ) : (
-                              firmInitials(firmSettings.companyName)
-                            )}
-                          </div>
-                        </div>
+                        <FirmLogo src={brandLogo} companyName={firmSettings.companyName} variant="preview" decorative />
                       </div>
 
                       {/* Renkli Proje Detay Tablosu */}
@@ -5278,19 +5222,7 @@ export default function App() {
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
                     <div className="flex items-center gap-4 bg-slate-950 border border-slate-800 rounded-2xl p-3.5">
-                      <div className="w-16 h-16 rounded-xl bg-white flex items-center justify-center overflow-hidden border border-slate-700 shrink-0">
-                        {firmSettings.logoUrl ? (
-                          <img
-                            src={firmSettings.logoUrl}
-                            alt="Firma Logosu"
-                            className="w-full h-full object-contain p-1"
-                          />
-                        ) : (
-                          <span className="text-slate-950 font-black text-base">
-                            {firmInitials(firmSettings.companyName)}
-                          </span>
-                        )}
-                      </div>
+                      <FirmLogo src={firmSettings.logoUrl} companyName={firmSettings.companyName} variant="settings" />
                       <div className="space-y-1.5">
                         <div className="text-xs font-bold text-white">Kurumsal Firma Logosu</div>
                         <p className="text-[11px] text-slate-400">
@@ -5616,7 +5548,7 @@ export default function App() {
       {pdfQuote && pdfTotals && (
         <div className="print-modal-shell fixed inset-0 z-50 bg-slate-950 flex flex-col">
           <div className="print-modal-toolbar no-print bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
-            <div className="flex flex-wrap items-center gap-5">
+            <div className="flex flex-wrap items-center gap-4 w-full">
               <div className="font-extrabold text-sm text-white">
                 {pdfOutputMode === "site" ? "A4 Şantiye / Üretim Çıktısı" : "A4 Müşteri Teklif Formu"} —{" "}
                 <span className="text-amber-400">{pdfQuote.orderCode}</span>
@@ -5625,6 +5557,7 @@ export default function App() {
               <OutputModeToggle value={pdfOutputMode} onChange={(mode) => { setPdfOutputMode(mode); if (mode === "site") setPdfShowUnitPrices(false); }} />
 
               <details className="ml-disclosure ml-pdf-options"><summary>Çıktı seçenekleri</summary>
+              <div className="ml-pdf-options-grid">
               <IOSSwitch
                 compact
                 checked={pdfIncludePage2}
@@ -5652,6 +5585,7 @@ export default function App() {
                 onChange={(value) => setWorkshopSettings((prev) => ({ ...prev, pdfGlassWhite: value }))}
                 label="PDF'te camları beyaz göster"
               />
+              </div>
               </details>
             </div>
           </div>
@@ -5662,7 +5596,8 @@ export default function App() {
               {/* SAYFA 1: RENKLİ KURUMSAL TEKLİF FORMU (TEK SAYFA KİLİTLİ) */}
               <div className="a4-sheet quote-soft-sheet relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col gap-3 overflow-hidden">
                 {pdfShowWatermark && (
-                  <DynamicFirmWatermark
+                  <FirmWatermark
+                    documentPage
                     logoUrl={brandLogo}
                     watermarkText={firmSettings.watermarkText || firmSettings.companyName}
                   />
@@ -5670,8 +5605,8 @@ export default function App() {
 
                 <div className="relative z-10 space-y-2.5">
                   {/* 1. ÜST ANTET */}
-                  <div className="flex items-start justify-between border-b-2 border-[#a5c9be] pb-2">
-                    <div className="text-[10.5px] leading-snug">
+                  <div className="quote-antet grid items-start gap-3 border-b-2 border-[#a5c9be] pb-2" style={{gridTemplateColumns:"minmax(0,1fr) auto minmax(0,1fr)"}}>
+                    <div className="text-[10.5px] leading-snug min-w-0 break-words">
                       <div className="text-base font-black tracking-tight text-slate-950 uppercase">
                         {firmSettings.companyName}
                       </div>
@@ -5693,25 +5628,8 @@ export default function App() {
                       {pdfOutputMode === "site" && <div className="site-output-badge">ŞANTİYE / ÜRETİM ÇIKTISI</div>}
                     </div>
 
-                    <div className="flex items-center gap-2.5">
-                      <div className="relative w-14 h-14 rounded-2xl bg-[#e4eee9] text-slate-950 flex items-center justify-center overflow-hidden border border-[#c8dad3]">
-                        <span className="absolute text-xl font-black text-[#315d52]">{firmInitials(firmSettings.companyName)}</span>
-                        {brandLogo ? (
-                          <img
-                            src={brandLogo}
-                            alt={firmSettings.companyName}
-                            className="relative w-full h-full object-contain p-1" onError={e => { e.currentTarget.style.display = "none"; }}
-                          />
-                        ) : null}
-                      </div>
-                      <div className="text-right">
-                        <div className="text-sm font-black text-slate-900 tracking-tight leading-none">
-                          {firmSettings.companyName}
-                        </div>
-                        <div className="text-[8px] font-bold tracking-widest text-[#4c7166] uppercase mt-1">
-                          CAM BALKON SİSTEMLERİ
-                        </div>
-                      </div>
+                    <div className="flex justify-end items-center min-w-0">
+                      <FirmLogo src={brandLogo} companyName={firmSettings.companyName} variant="document" decorative />
                     </div>
                   </div>
 
@@ -5941,7 +5859,8 @@ export default function App() {
               {pdfIncludePage2 && (
                 <div className="a4-sheet a4-page-break relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col justify-between overflow-hidden">
                   {pdfShowWatermark && (
-                    <DynamicFirmWatermark
+                    <FirmWatermark
+                      documentPage
                       logoUrl={brandLogo}
                       watermarkText={firmSettings.watermarkText || firmSettings.companyName}
                     />

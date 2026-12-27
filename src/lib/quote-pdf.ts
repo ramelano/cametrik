@@ -76,31 +76,75 @@ function resetPreviewScale(root: ParentNode) {
   });
 }
 
-// SVG foreignObject documents cannot reliably load external image URLs. Embed already
-// loaded, canvas-safe company artwork; if unavailable, let the initials beneath show.
-function embedQuoteImages(source: HTMLElement, clone: HTMLElement) {
-  const images=Array.from(source.querySelectorAll("img"));
-  Array.from(clone.querySelectorAll("img")).forEach((target,index)=>{
-    const image=images[index];
-    const src=image?.currentSrc||image?.src||"";
-    if(src.startsWith("data:image/")){target.src=src;return;}
-    try {
-      if(!image?.complete||!image.naturalWidth||!image.naturalHeight)throw new Error("Logo unavailable");
-      const canvas=document.createElement("canvas");
-      const scale=Math.min(1,640/Math.max(image.naturalWidth,image.naturalHeight));
-      canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
-      canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
-      const ctx=canvas.getContext("2d");if(!ctx)throw new Error("No canvas");
-      ctx.drawImage(image,0,0,canvas.width,canvas.height);
-      target.src=canvas.toDataURL("image/png");
-    } catch { target.removeAttribute("src");target.style.display="none"; }
+// SVG foreignObject documents cannot reliably load external image URLs. Embed
+// canvas-safe artwork, or provide the initials only when artwork cannot be exported.
+function quoteImagePng(image: HTMLImageElement): string {
+  if (!image.complete || !image.naturalWidth || !image.naturalHeight) throw new Error("Logo unavailable");
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight));
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("No canvas");
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
+function loadQuoteImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    const timer = window.setTimeout(() => { image.onload = image.onerror = null; reject(new Error("Logo timeout")); }, 4500);
+    image.onload = () => { window.clearTimeout(timer); resolve(image); };
+    image.onerror = () => { window.clearTimeout(timer); reject(new Error("Logo unavailable")); };
+    // A profile URL may be displayed without CORS, but a PDF canvas must not be tainted.
+    // Retry anonymously (public storage supports this) instead of dropping valid logos.
+    image.crossOrigin = "anonymous";
+    image.src = src;
   });
+}
+
+function unavailableQuoteImage(target: HTMLImageElement) {
+  const mark = target.closest<HTMLElement>("[data-firm-logo-fallback]");
+  if (!mark) {
+    target.removeAttribute("src");
+    target.style.display = "none";
+    return;
+  }
+  const span = target.ownerDocument.createElement("span");
+  span.textContent = mark.dataset.firmLogoFallback || "";
+  span.className = "firm-logo-initials";
+  // The export clone contains computed styles, so restore the document fallback
+  // explicitly rather than leaving a hidden monogram beneath transparent artwork.
+  Object.assign(mark.style, { background: "#e8eeeb", color: "#315d52", borderRadius: "8px" });
+  mark.dataset.artwork = "false";
+  target.replaceWith(span);
+}
+
+async function embedQuoteImages(source: HTMLElement, clone: HTMLElement) {
+  const images = Array.from(source.querySelectorAll("img"));
+  await Promise.all(Array.from(clone.querySelectorAll("img")).map(async (target, index) => {
+    const image = images[index];
+    const src = image?.currentSrc || image?.src || "";
+    if (!image || !src) { unavailableQuoteImage(target); return; }
+    // Preserve raster data URLs as-is; vector data URLs are rasterized for reliable
+    // inclusion inside a foreignObject even when the original SVG is transparent.
+    if (/^data:image\/(?:png|jpeg|jpg|gif|webp|avif);/i.test(src) && image.complete && image.naturalWidth) {
+      target.src = src;
+      return;
+    }
+    try {
+      target.src = quoteImagePng(image);
+    } catch {
+      try { target.src = quoteImagePng(await loadQuoteImage(src)); }
+      catch { unavailableQuoteImage(target); }
+    }
+  }));
 }
 
 async function rasterizeSheet(sheet: HTMLElement): Promise<HTMLCanvasElement> {
   const clone = sheet.cloneNode(true) as HTMLElement;
   inlineComputedStyles(sheet, clone);
-  embedQuoteImages(sheet, clone);
+  await embedQuoteImages(sheet, clone);
   clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
   clone.style.transform = "none";
   clone.style.width = "794px";
@@ -142,9 +186,10 @@ export async function renderQuoteJpegPages(root: ParentNode = document): Promise
         scale: 2,
         useCORS: true,
         logging: false,
-        onclone: (clonedDoc, clonedSheet) => {
+        onclone: async (clonedDoc, clonedSheet) => {
           resetPreviewScale(clonedDoc);
           inlineComputedStyles(sheet, clonedSheet);
+          await embedQuoteImages(sheet, clonedSheet);
           clonedDoc.querySelectorAll("style, link[rel='stylesheet']").forEach((node) => node.remove());
         },
       });
@@ -207,25 +252,9 @@ export function printHtmlFallback(title: string, html: string) {
   }, 250);
 }
 
+/** Print the document in its existing styled context. The app's @media print
+ * rules hide the workspace and preserve both the A4 layout and watermark.
+ * Copying innerHTML to an unstyled popup discarded those styles. */
 export function printQuoteFallback() {
-  const root = document.getElementById("a4-print-root");
-  if (!root) {
-    window.print();
-    return;
-  }
-  const popup = window.open("", "_blank", "noopener,noreferrer,width=900,height=1200");
-  if (!popup) {
-    window.print();
-    return;
-  }
-  popup.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Teklif PDF</title><style>
-    @page { size: A4 portrait; margin: 0; }
-    html, body { margin: 0; background: #fff; }
-    .a4-sheet { width: 210mm; height: 288mm; page-break-after: always; background: #fff; color: #0f172a; }
-  </style></head><body>${root.innerHTML}</body></html>`);
-  popup.document.close();
-  popup.focus();
-  window.setTimeout(() => {
-    popup.print();
-  }, 250);
+  window.print();
 }
