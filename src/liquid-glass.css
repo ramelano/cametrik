@@ -347,8 +347,8 @@ html.lg-svg-refraction .lg-root .lg-refract {
 
 /* Top bars float as capsules. */
 .lg-root .lg-nav { border-radius: var(--lg-pill) !important; }
-.lg-root .member-header { position: sticky; top: 0; z-index: 40; padding-top: max(10px, env(safe-area-inset-top)); }
-.lg-root header:has(> .lg-nav) { position: sticky; top: 0; z-index: 40; padding-top: max(10px, env(safe-area-inset-top)); }
+.lg-root .member-header { position: relative; padding-top: max(10px, env(safe-area-inset-top)); }
+.lg-root header:not(.member-header):has(> .lg-nav) { position: sticky; top: 0; z-index: 40; padding-top: max(10px, env(safe-area-inset-top)); }
 
 /* Sheets: light scrim (no blur) so the sheet itself is the blurred, refracting glass. */
 .lg-root .fixed.inset-0:is(.bg-black\/75, .bg-slate-950\/90) {
@@ -459,9 +459,9 @@ html.lg-svg-refraction .lg-root .lg-sheet.lg-refract { backdrop-filter: var(--lg
   .lg-root button:is([class*="rounded-2xl"], [class*="rounded-3xl"]):is(.bg-slate-900, [class*="bg-slate-900/"]):hover { transform: translateY(-3px) scale(1.01); }
 }
 
-/* ---------- Floating bottom tab bar (phones) ---------- */
+/* ---------- Floating bottom tab bar (phones/tablets) ---------- */
 .lg-root .lg-tabbar { display: none; }
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .lg-root .lg-tabbar {
     position: fixed;
     z-index: 45;
@@ -495,6 +495,8 @@ html.lg-svg-refraction .lg-root .lg-sheet.lg-refract { backdrop-filter: var(--lg
   .lg-root .lg-tab.is-active svg { color: color-mix(in oklab, var(--brand-text-dark, var(--brand)) 85%, white); }
   .lg-light .lg-tab.is-active svg { color: var(--brand-text-light, var(--brand)); }
   .lg-root .member-mobile-shell { padding-bottom: calc(132px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 768px) {
   .lg-root .member-header { padding-left: 12px; padding-right: 12px; }
   .lg-root .member-mobile-menu-trigger,
   .lg-root .member-mobile-sync-trigger {
@@ -618,7 +620,7 @@ html.lg-svg-refraction .lg-root .lg-sheet.lg-refract { backdrop-filter: var(--lg
 }
 
 /* Late fixes: bars keep their own positioning; landing capsule stays one row on phones. */
-@media (max-width: 768px) { .lg-root .lg-tabbar.lg-glass { position: fixed !important; } }
+@media (max-width: 900px) { .lg-root .lg-tabbar.lg-glass { position: fixed !important; } }
 .lg-root header > .lg-nav { flex-wrap: nowrap; }
 @media (max-width: 640px) {
   .lg-root header > .lg-nav { padding: 8px 8px 8px 10px; }
@@ -653,7 +655,7 @@ html.lg-svg-refraction .lg-root .lg-sheet.lg-refract { backdrop-filter: var(--lg
 }
 
 /* Tab bar: center "Yeni Teklif" orb (raised tinted glass). */
-@media (max-width: 768px) {
+@media (max-width: 900px) {
   .lg-root .lg-tabbar { align-items: center; }
   .lg-root .lg-tab-ic { position: relative; display: inline-flex; }
   .lg-root .lg-tab-badge { position: absolute; top: -6px; right: -10px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; font-size: 10px; line-height: 17px; font-weight: 800; text-align: center; color: #fff; background: #ff453a; box-shadow: 0 0 0 1.5px rgb(255 255 255 / .7); text-shadow: none; }
@@ -669,7 +671,7 @@ html.lg-svg-refraction .lg-root .lg-sheet.lg-refract { backdrop-filter: var(--lg
   .lg-root .lg-tab-fab:active .lg-tab-fab-orb { transform: scale(.92); }
 }
 .lg-root .lg-tab-fab { display: none; }
-@media (max-width: 768px) { .lg-root .lg-tab-fab { display: flex; } }
+@media (max-width: 900px) { .lg-root .lg-tab-fab { display: flex; } }
 
 /* Desktop/tablet floating action (glass capsule, brand tinted). */
 .lg-root .lg-fab { display: none; }

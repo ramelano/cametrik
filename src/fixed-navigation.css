@@ -89,7 +89,7 @@
     min-width: 0;
   }
   .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-icon-rail { --workspace-member-rail:64px; }
-  .lg-root[data-lg-view="member"] .member-header { position:sticky; top:12px; z-index:40; width:100%; }
+  .lg-root[data-lg-view="member"] .member-header { position:relative; width:100%; }
   .lg-root .member-mobile-dock {
     display: block;
     position: fixed;
@@ -126,7 +126,7 @@
   .lg-root .member-mobile-dock-handle, .lg-root .member-mobile-dock-scrim, .lg-root .member-mobile-menu-trigger { display: none !important; }
 }
 /* Portrait tablets and phones: slide-out from the left, no width stolen from content.
-   Sticky header and the existing iOS tab bar stay accessible while scrolling. */
+   The top header scrolls with content; the existing iOS tab bar stays accessible. */
 @media screen and (max-width: 900px) {
   html:has(.lg-root[data-lg-view="member"]), body:has(.lg-root[data-lg-view="member"]), #root:has(.lg-root[data-lg-view="member"]) { overflow-x: clip; }
   .lg-root .member-mobile-dock { display: block; position: fixed; inset: 0 auto 0 0; width: min(86vw, 292px); z-index: 90; pointer-events: none; }
@@ -150,7 +150,7 @@
   .lg-root .member-mobile-dock-logout { margin-top: auto; }
   .lg-root .member-mobile-dock-scrim { display: block; position: fixed; inset: 0; z-index: 89; width: 100%; height: 100%; background: var(--lg-scrim); border: 0; }
   .lg-root .member-mobile-menu-trigger { display: inline-flex !important; align-items: center; justify-content: center; min-height: 44px; min-width: 44px; }
-  .lg-root .member-header { position: sticky; top: 0; z-index: 40; width: 100%; }
+  .lg-root .member-header { position: relative; width: 100%; }
 }
 @media screen and (min-width: 769px) and (max-width: 900px) {
   .lg-root .member-mobile-dock-panel { backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%); }
