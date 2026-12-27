@@ -121,3 +121,24 @@
   font-weight: 900;
   letter-spacing: .08em;
 }
+
+
+/* Output switches have individual touch targets and never run into each other's labels. */
+html .lg-root.app-ui-shell .ml-pdf-options {
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+.ml-pdf-options-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 196px), 1fr));
+  gap: 8px 16px;
+}
+.ml-pdf-options-grid > label {
+  min-height: 44px;
+  min-width: 0;
+  align-items: center;
+}
+.ml-pdf-options-grid .lg-switch {
+  flex: 0 0 auto;
+}

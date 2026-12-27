@@ -536,11 +536,10 @@ html .lg-root.app-ui-shell.lg-light .mx-legal-links>button{color:var(--ds-muted)
 @media screen {
   html .lg-root.app-ui-shell .ml-studio-header-actions { display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap; }
   html .lg-root.app-ui-shell .ml-new-quote { min-height:44px; }
-  html .lg-root.app-ui-shell .member-sidebar-footer { display:grid;gap:8px;margin-top:auto;min-width:0;flex-shrink:0; }
+  html .lg-root.app-ui-shell .member-sidebar-footer { display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:auto;min-width:0;flex-shrink:0; }
   html .lg-root.app-ui-shell .member-sidebar-footer .member-mobile-dock-logout { margin-top:0; }
   html .lg-root.app-ui-shell .member-footer-firm { display:flex;align-items:center;gap:8px;border-top:1px solid var(--ds-line);padding:8px 4px 0;min-width:0; }
-  html .lg-root.app-ui-shell .member-footer-logo { width:32px;height:32px;flex:0 0 32px;display:grid;place-items:center;border-radius:8px;background:var(--ds-raised);color:var(--ds-text);font-size:12px;font-weight:800;overflow:hidden; }
-  html .lg-root.app-ui-shell .member-footer-logo img { width:100%;height:100%;object-fit:contain;background:transparent;padding:2px; }
+  html .lg-root.app-ui-shell .member-footer-logo { display:flex;align-items:center;justify-content:center;max-width:100%;flex:0 0 auto; }
   html .lg-root.app-ui-shell .member-footer-copy { color:var(--ds-text);font-size:13px;font-weight:700;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis; }
   .ml-rail-tooltip { position:fixed;z-index:500;transform:translateY(-50%);max-width:min(280px,calc(100vw - 100px));padding:8px 12px;line-height:1.4;font-weight:650;font-size:13px;border-radius:8px;border:1px solid #424550;background:#181a21;color:#f4f5f7;box-shadow:0 4px 14px #0002;pointer-events:auto;overflow-wrap:anywhere; }
 }
