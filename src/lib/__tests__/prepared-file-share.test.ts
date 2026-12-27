@@ -6,7 +6,7 @@ describe("prepared PDF native sharing", () => {
   it("calls native share synchronously in the tap, with file attachment", async () => {
     const share=vi.fn().mockResolvedValue(undefined);
     const pending=sharePreparedFile({canShare:()=>true,share},file,"Cam siparişi");
-    expect(share).toHaveBeenCalledWith({files:[file],title:"Cam siparişi"});
+    expect(share).toHaveBeenCalledWith({files:[file]});
     expect(await pending).toBe("shared");
   });
   it("offers a download fallback when file sharing is unavailable",async()=>{
@@ -33,7 +33,7 @@ describe("prepared PDF desktop/native fallback",()=>{
   it("passes the actual prepared file to native share synchronously and never downloads on success",async()=>{
     const share=vi.fn().mockResolvedValue(undefined),download=vi.fn();
     const pending=deliverPreparedFile({canShare:()=>true,share},file,"Cam siparişi",download);
-    expect(share).toHaveBeenCalledWith({files:[file],title:"Cam siparişi"});
+    expect(share).toHaveBeenCalledWith({files:[file]});
     expect(await pending).toEqual({status:"shared",native:"shared"});
     expect(download).not.toHaveBeenCalled();
   });
@@ -54,28 +54,60 @@ describe("prepared PDF desktop/native fallback",()=>{
   it("reports retry rather than claiming a failed download completed",async()=>{
     expect(await deliverPreparedFile({},file,"Cam",()=>{throw new Error("offline");})).toEqual({status:"download-required",native:"unsupported"});
   });
-  it("opens only a WhatsApp draft for configured supplier or recipient selection, with no order/customer/price fields",()=>{
-    const withSupplier=new URL(glassPdfWhatsAppUrl("+90 555 111 22 33"));
-    const withoutSupplier=new URL(glassPdfWhatsAppUrl(""));
-    expect(withSupplier.origin).toBe("https://wa.me");
-    expect(withSupplier.pathname).toBe("/905551112233");
-    expect(withoutSupplier.pathname).toBe("/");
-    expect(withSupplier.searchParams.get("text")).toContain("PDF belgesini");
-    expect(withSupplier.searchParams.get("text")).toEqual(withoutSupplier.searchParams.get("text"));
-    expect(withSupplier.searchParams.get("text")).not.toMatch(/\d|₺|m²|fiyat/i);
-    expect([...withSupplier.searchParams.keys()]).toEqual(["text"]);
+  it("does not prefill a message or choose a recipient in any PDF navigation URL",()=>{
+    for(const phone of ["+90 555 111 22 33",""]){
+      const url=new URL(glassPdfWhatsAppUrl(phone));
+      expect(url.href).toBe("https://web.whatsapp.com/");
+      expect(url.search).toBe("");
+    }
   });
 });
 
-
 describe("shared WhatsApp payment and form flow",()=>{
-  it("desktop downloads and opens recipient choice in the same direct gesture",async()=>{
-    const download=vi.fn(), picker=vi.fn(()=>true);const pending=deliverPreparedFileToWhatsApp({},file,"Özel belge",download,picker);
-    expect(download).toHaveBeenCalledWith(file);expect(picker).toHaveBeenCalledOnce();expect(await pending).toEqual({status:"whatsapp-opened",native:"unsupported"});
-    const address=new URL(WHATSAPP_RECIPIENT_URL);expect(address.origin).toBe("https://wa.me");expect(address.pathname).toBe("/");expect(address.searchParams.get("text")).not.toMatch(/Özel belge|cam.pdf|[0-9₺]/);
+  it("downloads only, synchronously; optional navigation contains no text or recipient",async()=>{
+    const download=vi.fn();const pending=deliverPreparedFileToWhatsApp({},file,"Özel belge",download);
+    expect(download).toHaveBeenCalledWith(file);
+    expect(await pending).toEqual({status:"download-started",native:"unsupported"});
+    const address=new URL(WHATSAPP_RECIPIENT_URL);
+    expect(address.href).toBe("https://web.whatsapp.com/");
+    expect(address.search).toBe("");
   });
-  it("native share attaches real file; rejection or cancellation never opens another app",async()=>{
-    for(const result of ["AbortError","NotAllowedError",null]){const download=vi.fn(),picker=vi.fn(()=>true),share=vi.fn(result?()=>Promise.reject({name:result}):()=>Promise.resolve());const pending=deliverPreparedFileToWhatsApp({canShare:()=>true,share},file,"PDF",download,picker);expect(share).toHaveBeenCalledWith({files:[file],title:"PDF"});expect((await pending).status).toBe(result==="AbortError"?"cancelled":result?"native-failed":"shared");expect(download).not.toHaveBeenCalled();expect(picker).not.toHaveBeenCalled();}
+  it("supports an iPad in desktop UA mode by testing File capabilities rather than UA",async()=>{
+    const share=vi.fn().mockResolvedValue(undefined),download=vi.fn(),canShare=vi.fn(data=>data.files?.[0]===file);
+    const ipad={userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Safari/605.1.15",maxTouchPoints:5,canShare,share};
+    const pending=deliverPreparedFileToWhatsApp(ipad,file,"PDF",download);
+    expect(canShare).toHaveBeenCalledWith({files:[file]});
+    expect(share).toHaveBeenCalledWith({files:[file]});
+    expect((await pending).status).toBe("shared");
+    expect(download).not.toHaveBeenCalled();
   });
-  it("reports a blocked popup and failed download honestly",async()=>{const picker=vi.fn(()=>false);expect((await deliverPreparedFileToWhatsApp({},file,"PDF",vi.fn(),picker)).status).toBe("whatsapp-popup-blocked");expect((await deliverPreparedFileToWhatsApp({},file,"PDF",()=>{throw Error("disk")},picker)).status).toBe("download-required");expect(picker).toHaveBeenCalledOnce();});
+  it("text-only sharing support is not file support; unavailable or policy blocked tablet downloads",async()=>{
+    for(const canShare of [()=>false,undefined,()=>{throw Error("policy");}]){
+      const share=vi.fn(),download=vi.fn();
+      const tablet={userAgent:"iPad",maxTouchPoints:5,share,canShare};
+      const pending=deliverPreparedFileToWhatsApp(tablet,file,"PDF",download);
+      expect(download).toHaveBeenCalledWith(file);
+      expect(share).not.toHaveBeenCalled();
+      expect(await pending).toEqual({status:"download-started",native:"unsupported"});
+    }
+  });
+  it("native share sends only actual file; rejection and cancellation never download or open external URL",async()=>{
+    for(const result of ["AbortError","NotAllowedError",null]){
+      const download=vi.fn(),share=vi.fn(result?()=>Promise.reject({name:result}):()=>Promise.resolve());
+      const target={canShare:()=>true,share};
+      const pending=deliverPreparedFileToWhatsApp(target,file,"PDF",download);
+      expect(share).toHaveBeenCalledWith({files:[file]});
+      expect((await pending).status).toBe(result==="AbortError"?"cancelled":result?"native-failed":"shared");
+      expect(download).not.toHaveBeenCalled();
+      if(result==="NotAllowedError"){
+        const retry=deliverPreparedFileToWhatsApp(target,file,"PDF",download,true);
+        expect(download).toHaveBeenCalledWith(file);
+        expect(await retry).toEqual({status:"download-started",native:"skipped"});
+        expect(share).toHaveBeenCalledOnce();
+      }
+    }
+  });
+  it("reports failed download honestly",async()=>{
+    expect((await deliverPreparedFileToWhatsApp({},file,"PDF",()=>{throw Error("disk")})).status).toBe("download-required");
+  });
 });

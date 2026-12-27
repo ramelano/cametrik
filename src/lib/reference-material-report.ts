@@ -28,6 +28,13 @@ export function referenceCostAnalysis(plan:ReferencePlan, input:CostInput){
   return result;
 }
 
+/** Transfer ONLY net consumed material into Studio. Crew, transport, other
+ * expenses, VAT and full-bar procurement cash stay outside this override. */
+export function referenceMaterialNetCost(plan:ReferencePlan,input:Pick<CostInput,"glass"|"aluminum"|"accessories">) {
+  const c=referenceCostAnalysis(plan,{...input,labor:0,other:0,netSales:0,vatRate:0,vatGlass:false,vatAluminum:false,vatAccessories:false});
+  return c&&c.cost>0?{total:c.cost,glass:c.glass,aluminum:c.aluminum,scrap:c.scrap,accessories:input.accessories}:null;
+}
+
 type Row={heading?:boolean;label:string;value:string};
 export function referenceReportRows(plan:ReferencePlan,kind:ReferenceReportKind,selection:ReportSelection,costInput?:CostInput):Row[]{
   const row=(label:string,value="")=>({label,value});

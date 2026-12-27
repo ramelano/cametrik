@@ -602,3 +602,38 @@ html .lg-root.app-ui-shell .ml-studio-choice button:focus-visible{outline:3px so
 html .lg-root.app-ui-shell .ml-studio-step{scroll-margin-top:104px}
 html .lg-root.app-ui-shell .ml-studio-step:focus{outline:none}
 }
+
+/* Guided quote flow: one focused panel, optional PDF preview, touch-friendly tablet controls. */
+@media screen {
+html .lg-root.app-ui-shell .ml-studio-wizard { max-width: 1000px; }
+html .lg-root.app-ui-shell .ml-studio-wizard.has-preview { max-width:1440px; }
+html .lg-root.app-ui-shell .ml-studio-wizard:not(.has-preview) .ml-studio-form { grid-column:1/-1; width:100%; }
+html .lg-root.app-ui-shell .ml-studio-wizard:not(.has-preview) .ml-studio-preview { display:none!important; }
+html .lg-root.app-ui-shell .ml-wizard-title { font-size:20px;font-weight:800;color:var(--ds-text);margin:0; }
+html .lg-root.app-ui-shell .ml-wizard-steps {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+html .lg-root.app-ui-shell .ml-wizard-steps button {flex-direction:column;gap:4px;min-height:64px;padding:6px 4px;font-size:12px;line-height:1.2;overflow-wrap:anywhere}
+html .lg-root.app-ui-shell .ml-wizard-steps button span {display:grid;place-items:center;border-radius:50%;width:27px;height:27px;background:var(--ds-raised);font-size:13px;font-weight:800}
+html .lg-root.app-ui-shell .ml-wizard-steps button[aria-current] span {background:var(--ds-accent);color:var(--ds-on)}
+html .lg-root.app-ui-shell .ml-wizard-steps button:disabled {opacity:.65;cursor:default}
+html .lg-root.app-ui-shell .ml-wizard-actions {border-top:1px solid var(--ds-line);padding-top:12px;gap:10px}
+html .lg-root.app-ui-shell .ml-wizard-actions button {min-height:48px}
+html .lg-root.app-ui-shell .ml-wizard-actions .ml-step-next {min-width:124px}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step :is(button,select,input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=color]),summary) {min-height:44px}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step :is(input,select,textarea) {font-size:16px!important}
+html .lg-root.app-ui-shell .ml-studio-wizard .cf-draft-status:empty{display:none}
+@media(max-width:620px){
+html .lg-root.app-ui-shell .ml-wizard-steps {grid-template-columns:repeat(3,minmax(0,1fr))}
+html .lg-root.app-ui-shell .ml-wizard-steps button{min-height:54px}
+}
+@media(min-width:621px) and (max-width:1200px){
+html .lg-root.app-ui-shell .ml-studio-wizard.has-preview {grid-template-columns:minmax(0,1fr)}
+html .lg-root.app-ui-shell .ml-studio-wizard.has-preview :is(.ml-studio-form,.ml-studio-preview){grid-column:1/-1;position:static}
+}
+}
+@media screen {
+html .lg-root.app-ui-shell .ml-studio-material-entry{display:grid;gap:4px;padding:12px;border:1px solid var(--ds-line);border-radius:12px;background:var(--ds-raised)}
+html .lg-root.app-ui-shell .ml-cost-source{float:inline-end;color:var(--ds-accent);font-size:12px;font-weight:700}
+}
+@media screen{
+html .lg-root.app-ui-shell .ml-studio-price-modes{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
