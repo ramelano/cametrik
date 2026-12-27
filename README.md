@@ -35,3 +35,45 @@ Teklif ekranındaki **JSON Dışa Aktar** firma ayarları, müşteriler, teklifl
 ## CI / Dağıtım
 
 `.github/workflows/deploy-pages.yml`: `main` dalına her push'ta typecheck → test → build → GitHub Pages. `keepalive.yml` Supabase ücretsiz projesinin duraklatılmaması için 3 günde bir küçük bir okuma isteği yapar.
+
+## Graphify ile mimari harita (geliştirme aracı)
+
+Graphify, uygulamanın parçası değildir. Teklif, cam siparişi, PDF ve ön muhasebe
+bağlantılarını koddan yerel olarak çıkarır. Kullanıcı verisine veya canlı
+Supabase'e bağlanmaz; API anahtarı gerekmez. Ağın hangi kaynak sürümüne ait
+olduğu `graphify-out/provenance.json` dosyasında kayıtlıdır.
+
+**Windows (PowerShell):**
+
+```powershell
+py -3 -m venv .graphify-venv
+.\.graphify-venv\Scripts\python.exe -m pip install -r requirements-graphify.txt
+.\.graphify-venv\Scripts\python.exe scripts/refresh_graphify.py
+Start-Process .\graphify-out\graph.html
+```
+
+**Linux / macOS:**
+
+```bash
+python3 -m venv .graphify-venv
+.graphify-venv/bin/python -m pip install -r requirements-graphify.txt
+.graphify-venv/bin/python scripts/refresh_graphify.py
+```
+
+İlk yenileme, Graphify’ın sabit sürümlü görselleştirme kütüphanesini indirip
+bütünlüğünü doğrular; sonraki HTML haritası internet bağlantısı olmadan açılır.
+Sonraki kod değişikliğinden önce ve sonra yalnızca yenileme komutunu çalıştırmak
+yeterli. `graphify-out/graph.html` etkileşimli ağ, `GRAPH_REPORT.md` mimari
+özet ve `graph.json` sorgulanabilir veridir. Örnek (aynı Python ortamıyla):
+
+```bash
+python -m graphify explain "studioProfit" --graph graphify-out/graph.json
+python -m graphify affected "computeReceivables" --graph graphify-out/graph.json
+python -m graphify callers "recordedGlassJobCosts" --graph graphify-out/graph.json
+```
+
+Sadece JS/TS kaynakları, Edge Function kodu ve statik SQL şemaları incelenir;
+CSS, dinamik çalışma zamanı, veritabanındaki gerçek kayıtlar ve bazı bildirim/
+test bağlantıları bu haritada tam temsil edilmez. Model tahminleri kaynak koda
+ve testlere karşı doğrulanmalıdır. Harita ve sanal ortam Git tarafından
+izlenmez. [Graphify kaynak projesi](https://github.com/Graphify-Labs/graphify).
