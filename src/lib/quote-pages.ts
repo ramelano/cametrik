@@ -13,7 +13,7 @@ const TERMS_PAGE_MAX = 2200;
 const TERMS_PAGE_LINES = 32;
 
 export function normalizeQuoteTerms(value: unknown): string {
-  return String(value || "").split(/\r?\n/).filter(line => !/^\s*KDV\s*(DAH[İI]L|HAR[İI]Ç)\s*$/i.test(line)).join("\n");
+  return String(value || "").split(/\r?\n/).filter(line => !/^\s*(?:[-•*]\s*)?KDV\s*[:–-]?\s*(DAH[İI]L|HAR[İI]Ç)(?:[DT][İI]R)?[.!]?\s*$/iu.test(line)).join("\n");
 }
 
 /** Split at code-point/line boundaries without silently dropping any characters. */

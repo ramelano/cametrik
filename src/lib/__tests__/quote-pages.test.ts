@@ -27,6 +27,8 @@ describe("quote PDF page plan", () => {
     expect(plan.filter(p => p.kind === "terms").map(p => p.terms).join("")).toBe(terms);
     expect(plan.filter(p => p.kind !== "cad" && p.signatures)).toHaveLength(1);
     expect(normalizeQuoteTerms("A\nKDV DAHİL\nB")).toBe("A\nB");
+    expect(normalizeQuoteTerms("A\n• KDV: HARİÇ.\nKDV DAHİLDİR\nB")).toBe("A\nB");
+    expect(normalizeQuoteTerms("Fiyatlar KDV hariçtir; nakliye dahil.")).toBe("Fiyatlar KDV hariçtir; nakliye dahil.");
   });
   it("never emits commercial terms in site mode", () => {
     const pages = planQuoteDocument([1,2,3,4], "Peşinat ₺1.234", true, true);

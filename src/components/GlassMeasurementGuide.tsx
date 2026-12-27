@@ -10,7 +10,7 @@ export function GlassMeasurementGuide({ items, allowanceMm }: { items: unknown; 
   if (!estimates.length) return null;
   return <section className="ml-measure-guide" aria-label="Tahmini cam ölçüsü ve hesaplama">
     <header><strong>Cam ölçüsü nasıl hesaplanıyor?</strong><span className="ml-measure-tag">TAHMİNİ · ÜRETİM ÖLÇÜSÜ DEĞİL</span></header>
-    <p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması beş Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p>
+    <p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması yedi Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p>
     {estimates.map(({item, cut, copies, valid, reason, reference, calibrated, rows}, index) => <article key={index} className="ml-measure-item">
       <strong>{item.facadeName || `Cephe ${index + 1}`} · {item.seriesName || systemLabels[cut.type] || (cut.type ? "Bilinmeyen sistem" : "Eski kayıt / sistem belirtilmemiş")}</strong>
       {!valid ? <p role="status" className="ml-measure-error">{reason} Otomatik aktarım yapılamaz.</p> : reference || calibrated ? <>

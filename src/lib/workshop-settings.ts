@@ -22,6 +22,8 @@ export type WorkshopSettings = {
   maxScrapLengthMm: number;
   sawKerfMm: number;
   cutAllowanceMm: number;
+  /** Both profile-bar ends combined. Generic glass deduction stays independent. */
+  profileTrimTotalMm?: number;
   projectCodePrefix: string;
   projectCodeNext: number;
   projectCodePadded: boolean;
@@ -48,6 +50,7 @@ export const DEFAULT_WORKSHOP_SETTINGS: WorkshopSettings = {
   maxScrapLengthMm: 300,
   sawKerfMm: 3,
   cutAllowanceMm: 20,
+  profileTrimTotalMm: 20,
   projectCodePrefix: "PRJ",
   projectCodeNext: 797,
   projectCodePadded: false,
@@ -94,6 +97,7 @@ export function normalizeWorkshopSettings(value: unknown, fallback: WorkshopSett
     maxScrapLengthMm: clamp(Math.round(num(src.maxScrapLengthMm, fallback.maxScrapLengthMm)), 0, 2000),
     sawKerfMm: clamp(num(src.sawKerfMm, fallback.sawKerfMm), 0, 20),
     cutAllowanceMm: clamp(num(src.cutAllowanceMm, fallback.cutAllowanceMm), 0, 80),
+    profileTrimTotalMm: clamp(num(src.profileTrimTotalMm, fallback.profileTrimTotalMm ?? 20), 0, 160),
     projectCodePrefix: prefix,
     projectCodeNext: Math.max(1, Math.trunc(num(src.projectCodeNext, fallback.projectCodeNext))),
     projectCodePadded: bool(src.projectCodePadded, fallback.projectCodePadded),

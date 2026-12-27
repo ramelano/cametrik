@@ -59,7 +59,7 @@ const DEFAULT_CATALOG: SiteOutputCatalog = {
     { id: "4+12+4", short: "4+12+4 Cam Temper+Rodaj" }, { id: "4+22+4", short: "4+22+4 Cam Temper+Rodaj" },
     { id: "4+16+4", short: "4+16+4 Konfor Isıcam" },
   ],
-  glassColors: ["Şeffaf", "Füme", "Şeffaf+Füme", "Bronz", "Mavi", "Yeşil", "Buzlu"].map(id => ({ id })),
+  glassColors: ["Şeffaf", "Füme", "Şeffaf+Füme", "Füme+Şeffaf", "Füme+Füme", "Bronz", "Mavi", "Yeşil", "Buzlu"].map(id => ({ id })),
   aluminumColors: ["Antrasit Gri", "Siyah", "Bronz", "Eloksal Gümüş", "RAL 9016 Beyaz", "Ahşap Desen"].map(id => ({ id })),
 };
 

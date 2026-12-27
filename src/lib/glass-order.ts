@@ -126,7 +126,7 @@ export const GLASS_PAYMENT_STATUS_LABELS: Record<GlassPaymentStatus, string> = {
   paid: "Ödendi",
 };
 
-export const GLASS_COLORS = ["Şeffaf", "Füme", "Şeffaf+Füme", "Füme+Füme", "Bronz", "Mavi", "Yeşil", "Buzlu"];
+export const GLASS_COLORS = ["Şeffaf", "Füme", "Şeffaf+Füme", "Füme+Şeffaf", "Füme+Füme", "Bronz", "Mavi", "Yeşil", "Buzlu"];
 export const GLASS_FEATURES = [
   "8mm Temperli",
   "8mm Temperli + Rodaj",
@@ -422,7 +422,7 @@ export function buildGlassLinesFromQuoteItems(
   const lines: GlassOrderLine[] = [];
   for (const { item, rows, reference } of estimates) {
     // Never downgrade the document's Temper+Rodaj requirement to a merely similar price-list row.
-    const spec = reference ? {glassColor: "Şeffaf+Füme", glassFeature: documentReferenceGlassFeature(item)} : resolveQuoteGlassSpec(item, defaultSpec);
+    const spec = reference ? {glassColor: String(item.glassColor), glassFeature: documentReferenceGlassFeature(item)} : resolveQuoteGlassSpec(item, defaultSpec);
     const facade = String(item.facadeName || "").trim();
     for (const row of rows) lines.push(emptyGlassLine({
       id: crypto.randomUUID(),
@@ -641,7 +641,7 @@ export function reviewGlassDocumentLine(order: GlassOrder, line: GlassOrderLine,
   const source = quoteGlassSourceFingerprint(quote,allowanceMm);
   if (!source) return null;
   const expected = quoteGlassEstimates(quote?.items,allowanceMm).flatMap(({item,rows,reference,valid}) => !reference || !valid ? [] : rows.map(row=>({
-    widthMm:row.widthMm,heightMm:row.heightMm,quantity:row.quantity,glassColor:"Şeffaf+Füme",
+    widthMm:row.widthMm,heightMm:row.heightMm,quantity:row.quantity,glassColor:String(item.glassColor),
     glassFeature:documentReferenceGlassFeature(item),holeNote:String(item.holeNote||item.hole||"").trim(),
     note:[String(item.facadeName||"").trim(),row.position].filter(Boolean).join(" · "),
     id:String(item.glassReferenceId)

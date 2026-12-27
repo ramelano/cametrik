@@ -1,5 +1,14 @@
-import { documentReferenceProfiles, documentReferenceRows, documentStockMm, selectedDocumentReference, type ReferenceItem } from "./document-reference";
+import { documentAccessoryRows, documentReferenceProfiles, documentReferenceRows, documentStockMm, selectedDocumentReference, type ReferenceItem } from "./document-reference";
 import { optimizeProfileCuts, type CutOptions } from "./cutting";
+
+// A common catalog code can be used at multiple positions. Do not identify
+// the full stock group as only the first (e.g. long cover) piece.
+const sharedProfileNames: Record<string,string> = {
+  "153-15-03-06":"Yan dikme ara çıtası (dış / orta)",
+  "153-15-03-08":"Orta ve üst kanat yan profilleri",
+  "153-15-03-10":"Alt menteşe ve üst trabzan bazası",
+  "153-15-03-11":"Yan dikme kapakları (uzun / kısa)",
+};
 
 // Approximate densities inferred from the rounded weights of the supplied full-stock order.
 // These are NOT manufacturer-certified catalogue weights.
@@ -16,31 +25,39 @@ const stockWeight: Record<string, readonly [bars:number, kg:number]> = {
 /** Reference-only physical material preview; never modifies an order, cost ledger or stock. */
 export function referenceMaterialPlan(items:ReferenceItem[], options:CutOptions={}) {
   if (!items.length || items.some(item=>!selectedDocumentReference(item) || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity)<1 || Number(item.quantity)>1000)) return null;
-  const grouped=new Map<string,{code:string;stockMm:number;kgPerMm:number;pieces:number[]}>();
+  const grouped=new Map<string,{code:string;name:string;stockMm:number;kgPerMm:number;pieces:number[]}>();
+  const glassRows: Array<{position:string;widthMm:number;heightMm:number;quantity:number;color:string;feature:string}> = [];
+  const accessories: ReturnType<typeof documentAccessoryRows> = [];
   let glassM2=0, glassQty=0, exteriorM2=0;
   for (const item of items) {
     const copies=Number(item.quantity);
     exteriorM2+=Number(item.widthCm)*Number(item.heightCm)*copies/10000;
+    accessories.push(...documentAccessoryRows(item));
     for (const row of documentReferenceRows(item)) {
+      glassRows.push({...row,color:String(item.glassColor),feature:String(item.glassType)});
       glassM2+=row.widthMm*row.heightMm*row.quantity/1e6;
       glassQty+=row.quantity;
     }
-    for (const [code,,mm,perSystem] of documentReferenceProfiles(item)) {
+    for (const [code,name,mm,perSystem] of documentReferenceProfiles(item)) {
       const stockMm=documentStockMm(code);
       const spec=stockWeight[code];
       if(!stockMm || !spec) return null;
-      if(!grouped.has(code))grouped.set(code,{code,stockMm,kgPerMm:spec[1]/(spec[0]*stockMm),pieces:[]});
+      if(!grouped.has(code))grouped.set(code,{code,name:sharedProfileNames[code]||name,stockMm,kgPerMm:spec[1]/(spec[0]*stockMm),pieces:[]});
       const group=grouped.get(code)!;
       for(let n=0;n<perSystem*copies;n++)group.pieces.push(mm);
     }
   }
   const profiles=Array.from(grouped.values()).sort((a,b)=>a.code.localeCompare(b.code)).map(g=>{
     const plan=optimizeProfileCuts(g.pieces,{...options,stockLength:g.stockMm});
-    return { code:g.code,stockMm:g.stockMm,parts:g.pieces.length,netKg:g.pieces.reduce((sum,mm)=>sum+mm,0)*g.kgPerMm,
-      purchaseKg:plan.purchased*g.kgPerMm,bars:plan.bars.length,unplaced:plan.unplaced.length };
+    return { code:g.code,name:g.name,stockMm:g.stockMm,parts:g.pieces.length,netKg:g.pieces.reduce((sum,mm)=>sum+mm,0)*g.kgPerMm,
+      purchaseKg:plan.purchased*g.kgPerMm,bars:plan.bars.length,unplaced:plan.unplaced.length,
+      usedMm:plan.used,purchaseMm:plan.purchased,wasteMm:plan.waste,reusableMm:plan.reusable,wasteKg:plan.waste*g.kgPerMm,reusableKg:plan.reusable*g.kgPerMm,
+      trimMm:plan.trim,sawMm:plan.saw,shortRemainderMm:plan.shortRemainder,barLayout:plan.bars };
   });
   if(profiles.some(p=>p.unplaced))return null;
-  return {glassM2,glassQty,exteriorM2,profiles,netKg:profiles.reduce((n,p)=>n+p.netKg,0),purchaseKg:profiles.reduce((n,p)=>n+p.purchaseKg,0),bars:profiles.reduce((n,p)=>n+p.bars,0)};
+  return {glassM2,glassQty,exteriorM2,profiles,glassRows,accessories,hasAccessoryEvidence:items.every(item=>documentAccessoryRows(item).length>0),
+    usedMm:profiles.reduce((n,p)=>n+p.usedMm,0),purchaseMm:profiles.reduce((n,p)=>n+p.purchaseMm,0),wasteMm:profiles.reduce((n,p)=>n+p.wasteMm,0),reusableMm:profiles.reduce((n,p)=>n+p.reusableMm,0),
+    wasteKg:profiles.reduce((n,p)=>n+p.wasteKg,0),reusableKg:profiles.reduce((n,p)=>n+p.reusableKg,0),netKg:profiles.reduce((n,p)=>n+p.netKg,0),purchaseKg:profiles.reduce((n,p)=>n+p.purchaseKg,0),bars:profiles.reduce((n,p)=>n+p.bars,0)};
 }
 
 export function materialPreviewCost(plan:NonNullable<ReturnType<typeof referenceMaterialPlan>>, glassPrice:unknown, aluminumPrice:unknown) {
@@ -49,6 +66,8 @@ export function materialPreviewCost(plan:NonNullable<ReturnType<typeof reference
   return {
     glass:valid(glassPrice)?money(plan.glassM2*Number(glassPrice)):null,
     netAluminum:valid(aluminumPrice)?money(plan.netKg*Number(aluminumPrice)):null,
+    scrapAluminum:valid(aluminumPrice)?money(plan.wasteKg*Number(aluminumPrice)):null,
+    reusableAluminum:valid(aluminumPrice)?money(plan.reusableKg*Number(aluminumPrice)):null,
     purchaseAluminum:valid(aluminumPrice)?money(plan.purchaseKg*Number(aluminumPrice)):null,
   };
 }
