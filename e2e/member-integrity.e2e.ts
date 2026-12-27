@@ -31,7 +31,10 @@ async function goQuoteStep(page:Page,target:number) {
   await expect(steps).toHaveCount(6);
   let current=await steps.evaluateAll(els=>els.findIndex(el=>el.hasAttribute("aria-current")));
   if(target<current){await steps.nth(target).click();return;}
-  while(current<target){await page.getByRole("button",{name:"İleri",exact:true}).click();current++;await expect(steps.nth(current)).toHaveAttribute("aria-current","step");}
+  while(current<target){
+    if(current===1){const title=page.getByLabel("Proje Adı",{exact:true});if(!(await title.inputValue()).trim())await title.fill("QA Test Projesi");}
+    await page.getByRole("button",{name:"İleri",exact:true}).click();current++;await expect(steps.nth(current)).toHaveAttribute("aria-current","step");
+  }
 }
 async function costDetails(page:Page) {
   const summary=page.locator("summary").filter({hasText:"İç maliyet, ekip ve kâr analizi"});
@@ -513,8 +516,17 @@ test("tablet guided quote wizard shows one stage at a time and preserves the sel
   };
   await checkStep(0);await page.getByRole("button",{name:/Tablet QA/}).click();
   await goQuoteStep(page,1);await checkStep(1);
+  await expect(page.getByLabel("Proje Adı",{exact:true})).toHaveValue("");
+  await page.getByRole("button",{name:"İleri",exact:true}).click();
+  await expect(steps.nth(1)).toHaveAttribute("aria-current","step");
+  await expect(page.getByLabel("Proje Adı",{exact:true})).toHaveAttribute("aria-invalid","true");
   await page.getByLabel("Proje Adı",{exact:true}).fill("Reyyan Tablet Projesi");
   await goQuoteStep(page,2);await checkStep(2);
+  const motor=page.getByRole("switch",{name:"Motorlu / Kumandalı Sistem",exact:true});
+  const motorBox=(await motor.boundingBox())!;
+  expect(motorBox.width).toBeGreaterThanOrEqual(44);expect(motorBox.height).toBeLessThanOrEqual(30);
+  expect(await motor.evaluate(el=>el.closest("label")?.getBoundingClientRect().height||0)).toBeGreaterThanOrEqual(44);
+  await motor.click();await expect(motor).toHaveAttribute("aria-checked","false");await motor.click();await expect(motor).toHaveAttribute("aria-checked","true");
   await page.getByLabel("Sistem / Profil Serisi").selectOption("alya-katlanir");
   await page.getByLabel("Sistem / Profil Serisi").selectOption("giosafe-giyotin");
   await goQuoteStep(page,3);await checkStep(3);
@@ -547,4 +559,56 @@ test("tablet guided quote wizard shows one stage at a time and preserves the sel
   await page.screenshot({path:"/tmp/cametrik-wizard-tablet-price.png"});
   await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="Tablet QA")?.projectTitle)).toEqual("Reyyan Tablet Projesi");
+});
+
+test("fresh project name is blank, unique automatic code and explicit name persist across series changes",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await seed(page,{"marhlab.tenant.qa.quotes":[{...qaQuote,id:"used-first-code",orderCode:"PRJ-797"}],"marhlab.tenant.qa.customers":[{id:"quote-customer",name:"QA Proje",addresses:[]}]});
+  await page.goto("/#/member/studio");
+  await page.getByRole("button",{name:/QA Proje/}).click();
+  await goQuoteStep(page,1);
+  const code=page.getByLabel("Sipariş Kodu *",{exact:true});
+  const title=page.getByLabel("Proje Adı",{exact:true});
+  await expect(code).not.toHaveValue("PRJ-797");
+  await expect(title).toHaveValue("");
+  await expect(title).toHaveAttribute("aria-required","true");
+  await page.getByRole("button",{name:"İleri",exact:true}).click();
+  await expect(title).toHaveAttribute("aria-invalid","true");
+  await expect(page.getByText("Proje adını girin.",{exact:true}).first()).toBeVisible();
+  await code.fill("QA-MANUAL");await title.fill("Benim Projem");
+  await goQuoteStep(page,2);
+  await page.getByLabel("Sistem / Profil Serisi").selectOption("alya-katlanir");
+  await goQuoteStep(page,1);await expect(title).toHaveValue("Benim Projem");await expect(code).toHaveValue("QA-MANUAL");
+});
+
+test("3x2 m screenshot uses clearly opted-in cost extrapolation, not automatic legacy tariff",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await seed(page);
+  await page.goto("/#/member/studio");
+  await page.locator("#quote-field-customerName").fill("QA ARALIK DIŞI");
+  await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
+  await goQuoteStep(page,3);
+  await page.locator("#quote-field-widthCm").fill("3000");
+  await page.locator("#quote-field-heightCm").fill("2000");
+  await goQuoteStep(page,4);
+  const guide=page.getByLabel("Tahmini cam ölçüsü ve hesaplama");
+  await expect(guide).toContainText("2844 × 586 mm");
+  await expect(guide.getByText(/Gözlenen ölçü aralığı dışında/).first()).toBeVisible();
+  await expect(guide.getByText("Hesap detayları",{exact:true})).toBeVisible();
+  await expect(guide.getByText(/Üst kanat:/).first()).not.toBeVisible();
+  await page.screenshot({path:"/tmp/cametrik-71-drawing-mobile.png"});
+  await goQuoteStep(page,5);
+  const calc=page.getByLabel("Gio-Safe tahmini tüketim maliyeti",{exact:true});
+  await calc.locator("summary").first().click();
+  const opt=calc.getByLabel("Aralık dışı maliyet tahminini kullan",{exact:true});
+  await expect(opt).toBeVisible();await opt.check();
+  await calc.getByRole("button",{name:"Belgedeki fiyatları doldur"}).click();
+  await calc.getByLabel("Motor ve aksesuar · tüm proje (₺, KDV hariç)",{exact:true}).fill("6733,90");
+  await calc.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
+  await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).not.toHaveValue("");
+  await page.getByRole("button",{name:"Hedef kâr (₺)",exact:true}).click();
+  await page.getByLabel("Hedef tahmini kâr ₺").fill("35000");
+  await page.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("35.000");
+  await page.screenshot({path:"/tmp/cametrik-71-pricing-mobile.png"});
 });

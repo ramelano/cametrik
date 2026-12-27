@@ -38,6 +38,26 @@ describe("Gio-Safe financial-only calibrated consumption",()=>{
    expect(gioSafeConsumptionPlan([],settings)).toBeNull();
    expect(gioSafeConsumptionPlan([configuration],{kerfMm:-1})).toBeNull();
  });
+ it("permits only explicit financial extrapolation down to the user's 3000×2000 example",()=>{
+   const item={...configuration,widthCm:300,heightCm:200,glassColor:"Şeffaf+Füme"};
+   expect(gioSafeConsumptionPlan([item],settings)).toBeNull();
+   const option={...settings,allowShortHeightExtrapolation:true};
+   const plan=gioSafeConsumptionPlan([item],option)!;
+   expect(plan.source).toBe("giosafe-extrapolated");
+   expect(plan.exteriorM2).toBe(6);
+   // Observed UI estimate: 2844×586, 2844×585, 2850×587 (all mm).
+   expect(plan.glassM2).toBeCloseTo((2844*586+2844*585+2850*587)/1e6,10);
+   expect(plan.netKg).toBeGreaterThan(0);
+   expect(plan.wasteKg).toBeGreaterThanOrEqual(0);
+   const cost=referenceMaterialNetCost(plan,{glass:1625,aluminum:366.74,accessories:6733.90})!;
+   expect(cost.total).toBeGreaterThan(0);
+   expect(cost.total).toBeLessThan(75349); // legacy general material estimate
+   expect(gioSafeConsumptionPlan([configuration,item],option)?.source).toBe("giosafe-extrapolated");
+   expect(gioSafeConsumptionPlan([configuration],option)?.source).toBe("giosafe-calibrated");
+   for(const patch of [{heightCm:199.9},{heightCm:281},{widthCm:279},{widthCm:351},{panels:4},{motorized:false},{glassType:"8mm"},{aluminumColor:"Eloksal"},{glassReferenceId:"stale"},{quantity:501}]){
+     expect(gioSafeConsumptionPlan([{...item,...patch}],option)).toBeNull();
+   }
+ });
  it("does not supersede incompatible manually verified manufacturing rows",()=>{
    const draft=seedManualCutDraft(exact)!;
    const rows=draft.rows.map((r,i)=>({...r,leftAngleDeg:90,rightAngleDeg:90,lengthMm:i===0?r.lengthMm!+1:r.lengthMm}));

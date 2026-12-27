@@ -637,3 +637,72 @@ html .lg-root.app-ui-shell .ml-cost-source{float:inline-end;color:var(--ds-accen
 @media screen{
 html .lg-root.app-ui-shell .ml-studio-price-modes{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+
+/* Keep a full 44px hit area without stretching the visible iOS switch track. */
+@media screen {
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step label:has(> button.lg-switch) {
+  min-height:44px;
+}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step button.lg-switch {
+  width:46px;min-width:46px;max-width:46px;
+  height:28px;min-height:28px;max-height:28px;
+  flex:0 0 46px;box-sizing:border-box;padding:0;border-radius:999px;
+  background:var(--ds-field-border);border:1px solid var(--ds-field-border);
+}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step button.lg-switch::before {
+  width:46px;height:44px;
+}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step button.lg-switch.is-on {
+  background:var(--ds-accent);border-color:var(--ds-accent);
+}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step button.lg-switch .lg-switch-thumb {
+  top:50%;left:3px;width:20px;height:20px;transform:translate(0,-50%);
+  background:#fff;box-shadow:0 1px 3px #0005;
+}
+html .lg-root.app-ui-shell .ml-studio-wizard .ml-studio-step button.lg-switch.is-on .lg-switch-thumb {
+  transform:translate(18px,-50%);
+}
+
+/* The wizard shows the cut preview first, not a second copy of the maths. */
+html .lg-root.app-ui-shell .ml-measure-guide-compact {
+  gap:8px;padding:12px;
+}
+html .lg-root.app-ui-shell .ml-measure-guide-compact .ml-measure-item {
+  gap:8px;padding-top:10px;
+}
+html .lg-root.app-ui-shell .ml-measure-guide-compact .ml-measure-warning {
+  padding:7px 9px;border-radius:8px;background:var(--cf-danger-well);
+  color:var(--cf-danger);font-size:12px;font-weight:650;line-height:1.45;
+}
+html .lg-root.app-ui-shell .ml-measure-guide-compact .ml-measure-diagram {
+  max-width:320px;
+}
+html .lg-root.app-ui-shell .ml-measure-guide-compact .ml-measure-result {
+  text-align:center;padding:9px;
+}
+html .lg-root.app-ui-shell .ml-measure-guide-compact .ml-measure-cut-size {
+  text-align:center;font-size:13px;
+}
+html .lg-root.app-ui-shell .ml-measure-all-details .ml-measure-detail-block {
+  display:grid;gap:6px;min-width:0;padding:10px 0;border-top:1px solid var(--ds-line);
+}
+html .lg-root.app-ui-shell .ml-measure-all-details .ml-measure-detail-block p {
+  margin:0;
+}
+
+/* Preserve every financial metric, tighten the long labels on narrow screens. */
+html .lg-root.app-ui-shell .ml-studio-price-metrics > div {
+  align-content:start;gap:4px;padding:8px 10px;
+}
+html .lg-root.app-ui-shell .ml-studio-price-metrics small {
+  display:block;font-size:12px;line-height:1.3;color:var(--ds-muted);
+}
+html .lg-root.app-ui-shell .ml-studio-price-metrics strong {
+  font-size:clamp(13px, 3.6vw, 16px);line-height:1.35;
+}
+@media (min-width:760px) {
+html .lg-root.app-ui-shell .ml-studio-price-metrics {
+  grid-template-columns:repeat(3,minmax(0,1fr));
+}
+}
+}
