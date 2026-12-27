@@ -142,3 +142,15 @@ html .lg-root.app-ui-shell .ml-pdf-options {
 .ml-pdf-options-grid .lg-switch {
   flex: 0 0 auto;
 }
+
+/* Printed quote continuation sheets and the same screen preview use wrapping
+   rather than clipping long individual words/labels. */
+.quote-document-flow { min-width: 0; overflow-wrap: anywhere; }
+.quote-document-flow td, .quote-document-flow pre { overflow-wrap: anywhere; }
+.pdf-print-overflow-warning { display: none; }
+@media print {
+  .print-modal-shell[data-quote-print-invalid="true"] #a4-print-root { display: none !important; }
+  .print-modal-shell[data-quote-print-invalid="true"] .pdf-print-overflow-warning {
+    display: block !important; padding: 20mm; color: #000; font-weight: 700;
+  }
+}

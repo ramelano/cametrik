@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcQuoteTotals, quoteSaleAmounts } from "../pricing";
+import { calcQuoteTotals, quoteSaleAmounts, resolveQuoteVatRate } from "../pricing";
 
 describe("calcQuoteTotals", () => {
   it("computes area, discount and VAT", () => {
@@ -24,5 +24,16 @@ describe("calcQuoteTotals", () => {
     expect(quoteSaleAmounts({ items, discountPercent: 10, vatIncluded: true, vatRate: 8 }, 20)).toEqual({ grossSales: 972, netSales: 900, vatAmount: 72 });
     expect(quoteSaleAmounts({ items, vatIncluded: true, vatRate: 0 }, 20)).toEqual({ grossSales: 1000, netSales: 1000, vatAmount: 0 });
     expect(quoteSaleAmounts({ items, vatIncluded: true }, 10)).toEqual({ grossSales: 1100, netSales: 1000, vatAmount: 100 });
+  });
+});
+
+describe("second audit: VAT rate validation",()=>{
+  it("rejects impossible rates, accepts explicit 0 and uses one historical fallback",()=>{
+    const items=[{widthCm:100,heightCm:100,quantity:1,unitPrice:1000}];
+    for(const bad of [-10,101,Infinity,NaN]) {
+      expect(quoteSaleAmounts({items,vatIncluded:true,vatRate:bad},10).grossSales).toBe(1100);
+      expect(calcQuoteTotals(items,0,true,resolveQuoteVatRate(bad,10)).grandTotal).toBe(1100);
+    }
+    expect(quoteSaleAmounts({items,vatIncluded:true,vatRate:0},20).grossSales).toBe(1000);
   });
 });

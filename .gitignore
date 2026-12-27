@@ -10,3 +10,6 @@ graphify-out/
 .graphify-assets/
 __pycache__/
 *.pyc
+
+playwright-report/
+test-results/

@@ -1,5 +1,5 @@
 import { buildXlsx, downloadBytes, XLSX_MIME, type Cell, type Sheet } from "../lib/xlsx";
-import { ACCOUNT_TYPE_LABELS, CHEQUE_STATUS_LABELS, KIND_LABELS, PARTY_KIND_LABELS, accountBalances, docLabel, dueItems, partyBalances, type CustomerLike, type FinanceEntry, type FinanceExtras, type computeReceivables } from "./model";
+import { ACCOUNT_TYPE_LABELS, CHEQUE_STATUS_LABELS, KIND_LABELS, PARTY_KIND_LABELS, accountBalances, activeAccounts, docLabel, dueItems, partyBalances, type CustomerLike, type FinanceEntry, type FinanceExtras, type computeReceivables } from "./model";
 import { safeName } from "./exports";
 
 /** yyyy-MM-dd → dd.MM.yyyy (Türkiye biçimi). Başka biçimdeki metinler olduğu gibi döner. */
@@ -44,7 +44,7 @@ export function fullExportSheets(input: FullExportInput): Sheet[] {
   sheets.push({ name: "Müşteri bakiyeleri", moneyCols: [1, 2, 3, 4], rows: [["Müşteri", "İş tutarı", "Tahsil edilen", "Kalan", "Avans", "İş sayısı"], ...[...input.receivables.balances.values()].map((b): Cell[] => [b.name, money(b.work), money(b.collected), money(b.remaining), money(b.advance), b.jobCount])] });
   const dues = dueItems(extras.installments, input.entries, input.today, input.customersList, { cheques: extras.cheques, bills: extras.bills, parties: extras.parties });
   sheets.push({ name: "Vadeler", moneyCols: [3], rows: [["Vade", "Yön", "Başlık", "Tutar", "Detay", "Durum"], ...dues.map((d): Cell[] => [trDate(d.date), d.direction === "in" ? "Tahsilat" : "Ödeme", d.title, money(d.amount), d.detail, d.overdue ? "Gecikmiş" : "Bekliyor"])] });
-  const balances = accountBalances(live(extras.accounts), input.entries, live(extras.transfers), input.defaultAccountId);
+  const balances = accountBalances(activeAccounts(extras,input.entries), input.entries, live(extras.transfers), input.defaultAccountId);
   sheets.push({ name: "Hesaplar", moneyCols: [2, 3], rows: [["Hesap", "Tür", "Açılış", "Bakiye"], ...balances.rows.map((r: any): Cell[] => [r.account?.name ?? accountName.get(r.id) ?? "", ACCOUNT_TYPE_LABELS[r.account?.type as keyof typeof ACCOUNT_TYPE_LABELS] || "", money(r.account?.openingBalance), money(r.balance)])] });
   sheets.push({ name: "Virmanlar", moneyCols: [3], rows: [["Tarih", "Çıkan hesap", "Giren hesap", "Tutar", "Açıklama"], ...live(extras.transfers).map((t): Cell[] => [trDate(t.date), accountName.get(t.fromAccountId) || "", accountName.get(t.toAccountId) || "", money(t.amount), t.description || ""])] });
   const pb = partyBalances(extras.parties, live(extras.bills), input.entries);

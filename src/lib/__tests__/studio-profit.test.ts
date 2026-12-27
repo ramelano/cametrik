@@ -116,3 +116,31 @@ describe("studio profit and target pricing", () => {
     expect(planStudioTargetPrices([sample], Infinity,1000,0)).toBeNull();
   });
 });
+
+describe("second audit: invalid tariff, labor and stale target protections", () => {
+  it("never permits an invalid negative/zero tariff to masquerade as zero material cost", () => {
+    for (const bad of [-20000,0,NaN,Infinity]) {
+      const p=studioProfit([sample],series,{...costs,glassPricePerM2:bad},calcQuoteTotals([sample]));
+      expect(p.costValid).toBe(false);
+      expect(p.profit).toBeNaN();
+      expect(planStudioTargetPrices([sample],p.totalCost,25000,0)).toBeNull();
+    }
+    const p=studioProfit([sample],series,{...costs,aluminumKgPrice:-100,materialOverride:82320},calcQuoteTotals([sample]));
+    expect(p.costValid).toBe(true);
+    expect(p.totalCost).toBe(85320);
+  });
+  it("uses configured demonte labor and does not silently apply install tariff", () => {
+    const opts={...costs,workshop:{...costs.workshop,installLaborPerM2:500,knockdownLaborPerM2:250},laborKind:"knockdown" as const,teamSize:0,workDays:0,materialOverride:82320};
+    const p=studioProfit([sample],series,opts,calcQuoteTotals([sample]));
+    expect(p.costValid).toBe(true);
+    expect(p.tariffLabor).toBe(2450);
+    expect(p.team).toBe(2450);
+    expect(p.totalCost).toBe(84770);
+    const delivery=studioProfit([sample],series,{...opts,teamSize:1,workDays:1},calcQuoteTotals([sample]));
+    expect(delivery.team).toBe(3950);
+    expect(readCostEstimate(delivery.estimate)?.laborKind).toBe("knockdown");
+    const install=studioProfit([sample],series,{...opts,laborKind:"install",teamSize:2,workDays:1},calcQuoteTotals([sample]),p.estimate);
+    expect(install.fromSavedEstimate).toBe(false);
+    expect(install.team).toBe(4900);
+  });
+});

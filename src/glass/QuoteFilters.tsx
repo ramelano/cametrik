@@ -35,7 +35,7 @@ export function QuoteFilters({ status, search, system, pendingCount, approvedCou
   );
 }
 
-export function QuoteMoney({ total, net, marginPct, saved }: { total: number; net: number; marginPct: number; saved: boolean }) {
+export function QuoteMoney({ total, net, marginPct, saved, valid = true }: { total: number; net: number; marginPct: number; saved: boolean; valid?: boolean }) {
   return (
     <div className="quote-profit-row text-right min-w-0 w-full sm:w-auto">
       <div className="min-w-0">
@@ -44,9 +44,9 @@ export function QuoteMoney({ total, net, marginPct, saved }: { total: number; ne
       </div>
       <div className="min-w-0">
         <div className="text-[10px] uppercase tracking-wide text-slate-500">Teklifin tahmini kârı (KDV hariç)</div>
-        <span className={`block text-sm font-extrabold leading-tight ${net >= 0 ? "text-emerald-300" : "text-rose-300"}`}>₺{Number(net || 0).toLocaleString("tr-TR")}</span>
+        {valid ? <><span className={`block text-sm font-extrabold leading-tight ${net >= 0 ? "text-emerald-300" : "text-rose-300"}`}>₺{Number(net || 0).toLocaleString("tr-TR")}</span>
         <span className={`block text-[11px] font-bold ${net >= 0 ? "text-emerald-300" : "text-rose-300"}`}>%{Number(marginPct || 0).toLocaleString("tr-TR", {maximumFractionDigits: 1})}</span>
-        <span className="block text-xs text-slate-400">{saved ? "Kayıtlı maliyet tahmini" : "Güncel tarifelerle geriye dönük tahmin; teyit edilmedi"}</span>
+        <span className="block text-xs text-slate-400">{saved ? "Kayıtlı maliyet tahmini" : "Güncel tarifelerle geriye dönük tahmin; teyit edilmedi"}</span></> : <span className="block text-xs text-rose-300">Maliyet girdileri doğrulanmalı</span>}
       </div>
     </div>
   );

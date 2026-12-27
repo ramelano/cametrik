@@ -2,7 +2,8 @@
 // Migration henüz uygulanmadıysa tablolar yok sayılır; uygulama yerel çalışmaya devam eder.
 
 import { supabase } from "./supabase";
-import { queueUpsert } from "./cloud-sync";
+import { queueUpsert, readQueuedRows } from "./cloud-sync";
+import { rowFingerprint } from "./sync-plan";
 import {
   normalizeGlassOrder,
   normalizeGlassPayment,
@@ -102,6 +103,8 @@ export function orderToRow(tenantId: string, order: GlassOrder) {
     quote_code: order.quoteCode || null,
     delivery_date: /^\d{4}-\d{2}-\d{2}$/.test(order.deliveryDate) ? order.deliveryDate : null,
     order_status: order.orderStatus,
+    issued_at: order.issuedAt || null,
+    reopened_at: order.reopenedAt || null,
     unit_price_override: order.unitPriceOverride,
     vat_enabled: order.vatEnabled,
     vat_rate: order.vatRate,
@@ -127,6 +130,8 @@ export function orderFromRow(row: any): GlassOrder {
     quoteCode: row.quote_code || "",
     deliveryDate: row.delivery_date || "",
     orderStatus: row.order_status,
+    issuedAt: row.issued_at,
+    reopenedAt: row.reopened_at,
     unitPriceOverride: row.unit_price_override,
     vatEnabled: row.vat_enabled,
     vatRate: row.vat_rate,
@@ -171,18 +176,46 @@ function mergeByUpdatedAt<T extends { id: string; updatedAt?: string }>(local: T
   for (const row of local) map.set(row.id, row);
   for (const row of remote) {
     const existing = map.get(row.id);
-    if (!existing || String(row.updatedAt || "") >= String(existing.updatedAt || "")) map.set(row.id, row);
+    if (!existing || (Date.parse(row.updatedAt || "") || 0) >= (Date.parse(existing.updatedAt || "") || 0)) map.set(row.id, row);
   }
   return [...map.values()];
+}
+
+type GlassTable = "glass_supplier_prices" | "glass_orders" | "glass_order_payments" | "workshop_settings";
+type FingerprintMap = Record<string, string>;
+type GlassSyncBaseline = Partial<Record<GlassTable, FingerprintMap>>;
+const rowKey = (row: Record<string, unknown>) => String(row.id || row.tenant_id || "");
+const baselineKey = (tenantId: string) => "marhlab.glass.sync.v2." + tenantId;
+function readGlassBaseline(tenantId: string): GlassSyncBaseline {
+  return readJson(baselineKey(tenantId)) || {};
+}
+function rememberGlassRows(tenantId: string, table: GlassTable, rows: Record<string, unknown>[], replace = false) {
+  const baseline = readGlassBaseline(tenantId);
+  const next: FingerprintMap = { ...(replace ? {} : baseline[table] || {}) };
+  for (const row of rows) next[rowKey(row)] = rowFingerprint(row);
+  writeJson(baselineKey(tenantId), { ...baseline, [table]: next });
+}
+export function changedGlassRows(rows: Record<string, unknown>[], baseline: FingerprintMap = {}) {
+  return rows.filter(row => baseline[rowKey(row)] !== rowFingerprint(row));
 }
 
 export async function fetchGlassCloud(tenantId: string): Promise<GlassCloudBundle> {
   const empty: GlassCloudBundle = { supported: false, prices: [], orders: [], payments: [], workshop: null };
   if (!supabase || !tenantId) return empty;
   const optional = async (table: string) => {
-    const result = await supabase!.from(table).select("*").eq("tenant_id", tenantId);
-    if (result.error) { if (missingTable(result.error)) return null; throw result.error; }
-    return result.data || [];
+    const rows: any[] = [];
+    // Read all pages instead of silently dropping the history at the API row limit.
+    const key = table === "workshop_settings" ? "tenant_id" : "id";
+    for (let offset = 0; ; ) {
+      const result = await supabase!.from(table).select("*").eq("tenant_id", tenantId).order(key).range(offset, offset + 199);
+      if (result.error) { if (missingTable(result.error)) return null; throw result.error; }
+      const page = result.data || [];
+      rows.push(...page);
+      if (!page.length) break;
+      offset += page.length;
+      if (table === "workshop_settings") break;
+    }
+    return rows;
   };
   try {
     const [prices, orders, payments, workshop] = await Promise.all([
@@ -193,13 +226,18 @@ export async function fetchGlassCloud(tenantId: string): Promise<GlassCloudBundl
     ]);
     if (prices === null && orders === null && payments === null && workshop === null) return empty;
     const workshopRow = Array.isArray(workshop) && workshop[0] ? workshop[0] : null;
-    return {
-      supported: true,
+    const bundle = {
+      supported: prices !== null && orders !== null && payments !== null,
       prices: (prices || []).map(priceFromRow),
       orders: (orders || []).map(orderFromRow),
       payments: (payments || []).map(paymentFromRow),
       workshop: workshopRow ? normalizeWorkshopSettings(workshopRow.payload) : null,
     };
+    if (prices !== null) rememberGlassRows(tenantId, "glass_supplier_prices", bundle.prices.map(row => priceToRow(tenantId, row)), true);
+    if (orders !== null) rememberGlassRows(tenantId, "glass_orders", bundle.orders.map(row => orderToRow(tenantId, row)), true);
+    if (payments !== null) { rememberGlassRows(tenantId, "glass_order_payments", bundle.payments.map(row => paymentToRow(tenantId, row)), true); reconcilePendingPayments(tenantId, bundle.payments); }
+    if (workshop !== null) rememberGlassRows(tenantId, "workshop_settings", bundle.workshop ? [{ tenant_id: tenantId, payload: bundle.workshop }] : [], true);
+    return bundle;
   } catch {
     return empty;
   }
@@ -219,7 +257,6 @@ export function mergeSupplierPrices(local: GlassSupplierPrice[], remote: GlassSu
 }
 
 export function mergeGlassCloud(local: { prices: GlassSupplierPrice[]; orders: GlassOrder[]; payments: GlassOrderPayment[] }, remote: GlassCloudBundle, tenantId?: string) {
-  if (!remote.supported) return tenantId ? { ...local, prices: local.prices.map(row => scopeStarterSupplierPrice(row, tenantId)) } : local;
   return {
     prices: mergeSupplierPrices(local.prices, remote.prices, tenantId),
     orders: mergeByUpdatedAt(local.orders, remote.orders),
@@ -229,24 +266,85 @@ export function mergeGlassCloud(local: { prices: GlassSupplierPrice[]; orders: G
 
 export async function syncGlassCloud(tenantId: string, bundle: { prices: GlassSupplierPrice[]; orders: GlassOrder[]; payments: GlassOrderPayment[]; workshop: WorkshopSettings }) {
   if (!supabase || !tenantId) return false;
-  const probe = await supabase.from("glass_orders").select("id").eq("tenant_id", tenantId).limit(1);
-  if (probe.error && missingTable(probe.error)) return false;
-  if (probe.error) return false;
-  const prices = bundle.prices.map(row => scopeStarterSupplierPrice(row, tenantId)).filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
+  const baseline = readGlassBaseline(tenantId);
+  const valid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+  const prices = bundle.prices.map(row => scopeStarterSupplierPrice(row, tenantId)).filter(row => valid(row.id));
+  let success = true;
+  const send = async (table: GlassTable, rows: Record<string, unknown>[], conflict = "id", insertOnly = false) => {
+    const queued = new Map(readQueuedRows(table, tenantId).map(row => [rowKey(row), row]));
+    const dirty = changedGlassRows(rows, baseline[table]);
+    const changed = dirty.filter(row => {
+      const pending = queued.get(rowKey(row));
+      if (!pending) return true;
+      // Generic snapshots must not replace a pending issue/return/undo action.
+      if (table === "glass_orders" && pending.order_status !== row.order_status) return false;
+      if (table === "glass_order_payments" && pending.is_deleted !== row.is_deleted) return false;
+      return (Date.parse(String(row.updated_at || "")) || 0) > (Date.parse(String(pending.updated_at || "")) || 0);
+    });
+    if (dirty.length !== changed.length) success = false;
+    if (!changed.length) return;
+    // Real glass data is not optional best-effort data. The durable shared queue
+    // must preserve failed/offline jobs and surface failures to the user.
+    const written = await queueUpsert(table, changed, conflict, false, insertOnly ? { ignoreDuplicates: true } : {});
+    if (written) rememberGlassRows(tenantId, table, changed);
+    else success = false;
+  };
   const initial = prices.filter(isUntouchedStarterSupplierPrice);
   const userPrices = prices.filter(row => !isUntouchedStarterSupplierPrice(row));
-  // Fetch failure must not turn a fresh browser's samples into new cloud records.
-  // If two brand-new devices race, deterministic tenant IDs plus insert-only upsert
-  // prevent either from overwriting the other's edits or reviving deleted seeds.
-  if (initial.length) {
-    const existing = await supabase.from("glass_supplier_prices").select("id").eq("tenant_id", tenantId).limit(1);
-    if (!existing.error && !existing.data?.length) await queueUpsert("glass_supplier_prices", initial.map(row => priceToRow(tenantId, row)), "id", false, { bestEffort: true, ignoreDuplicates: true });
+  if (initial.length && changedGlassRows(initial.map(row => priceToRow(tenantId, row)), baseline.glass_supplier_prices).length) {
+    // Initial examples are optional and must never overwrite an established list.
+    // A failed read must not block actual edit/payment upserts below.
+    try {
+      const existing = await supabase.from("glass_supplier_prices").select("id").eq("tenant_id", tenantId).limit(1);
+      if (!existing.error && Array.isArray(existing.data) && !existing.data.length) await send("glass_supplier_prices", initial.map(row => priceToRow(tenantId, row)), "id", true);
+      else if (existing.error) success = false;
+    } catch { success = false; }
   }
-  if (userPrices.length) await queueUpsert("glass_supplier_prices", userPrices.map((row) => priceToRow(tenantId, row)), "id", false, { bestEffort: true });
-  const orders = bundle.orders.filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
-  if (orders.length) await queueUpsert("glass_orders", orders.map((row) => orderToRow(tenantId, row)), "id", false, { bestEffort: true });
-  const payments = bundle.payments.filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
-  if (payments.length) await queueUpsert("glass_order_payments", payments.map((row) => paymentToRow(tenantId, row)), "id", false, { bestEffort: true });
-  await queueUpsert("workshop_settings", [{ tenant_id: tenantId, payload: bundle.workshop, updated_at: new Date().toISOString() }], "tenant_id", false, { bestEffort: true });
-  return true;
+  await send("glass_supplier_prices", userPrices.map(row => priceToRow(tenantId, row)));
+  // Each order/payment is its own queue job: one conflict cannot discard other
+  // unrelated transactions; parent orders go first.
+  for (const row of bundle.orders.filter(row => valid(row.id))) await send("glass_orders", [orderToRow(tenantId, row)]);
+  for (const row of bundle.payments.filter(row => valid(row.id))) await send("glass_order_payments", [paymentToRow(tenantId, row)]);
+  await send("workshop_settings", [{ tenant_id: tenantId, payload: bundle.workshop, updated_at: new Date().toISOString() }], "tenant_id");
+  return success;
+}
+
+/** Critical financial/status actions are not projected locally until confirmed by
+ * the cloud. The shared queue preserves offline attempts; server-side guards
+ * enforce remaining balance and historical order immutability atomically. */
+async function commitGlassRow<T>(tenantId: string, table: "glass_orders" | "glass_order_payments", row: Record<string, unknown>, fromRow: (value: any) => T, toRow: (tenantId: string, value: T) => Record<string, unknown>): Promise<T | null> {
+  if (!supabase || !tenantId) return null;
+  if (!(await queueUpsert(table, [row], "id", false))) return null;
+  try {
+    const result = await supabase.from(table).select("*").eq("tenant_id", tenantId).eq("id", row.id).maybeSingle();
+    if (result.error || !result.data) return null;
+    const confirmed = fromRow(result.data);
+    const stored = toRow(tenantId, confirmed);
+    if (rowFingerprint(stored) !== rowFingerprint(row)) return null;
+    rememberGlassRows(tenantId, table, [stored]);
+    return confirmed;
+  } catch { return null; }
+}
+
+export function commitGlassOrderCloud(tenantId: string, order: GlassOrder) {
+  return commitGlassRow(tenantId, "glass_orders", orderToRow(tenantId, order), orderFromRow, orderToRow);
+}
+
+const pendingPaymentKey = (tenantId: string) => "marhlab.glass.pending-payments.v1." + tenantId;
+type PendingPayment = { orderId: string; paymentId: string };
+function reconcilePendingPayments(tenantId: string, cloud: GlassOrderPayment[]) {
+  const current: PendingPayment[] = readJson(pendingPaymentKey(tenantId)) || [];
+  const queued = new Set(readQueuedRows("glass_order_payments", tenantId).map(row => String(row.id)));
+  // A successful full fetch can release an unacknowledged attempt when it is
+  // either present in cloud or no longer in the durable queue.
+  writeJson(pendingPaymentKey(tenantId), current.filter(item => !cloud.some(row => row.id === item.paymentId) && queued.has(item.paymentId)));
+}
+export async function commitGlassPaymentCloud(tenantId: string, payment: GlassOrderPayment) {
+  const current: PendingPayment[] = readJson(pendingPaymentKey(tenantId)) || [];
+  if (current.some(item => item.orderId === payment.orderId && item.paymentId !== payment.id) ||
+      readQueuedRows("glass_order_payments", tenantId).some(row => String(row.order_id) === payment.orderId && String(row.id) !== payment.id)) return null;
+  writeJson(pendingPaymentKey(tenantId), [...current.filter(item => item.paymentId !== payment.id), { orderId: payment.orderId, paymentId: payment.id }]);
+  const confirmed = await commitGlassRow(tenantId, "glass_order_payments", paymentToRow(tenantId, payment), paymentFromRow, paymentToRow);
+  if (confirmed) writeJson(pendingPaymentKey(tenantId), ((readJson(pendingPaymentKey(tenantId)) || []) as PendingPayment[]).filter(item => item.paymentId !== payment.id));
+  return confirmed;
 }

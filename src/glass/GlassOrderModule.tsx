@@ -17,6 +17,9 @@ import {
   distinctSupplierPrices,
   updateSupplierPriceGroup,
   supplierPriceProblem,
+  glassOrderMutationProblem,
+  resetDraftPriceOnSpecificationChange,
+  glassPaymentProblem,
   emptyGlassLine,
   formatTl,
   glassSupplierOrderReady,
@@ -66,6 +69,8 @@ type Props = {
   onPrices: (next: GlassSupplierPrice[]) => void;
   onOrders: (next: GlassOrder[]) => void;
   onPayments: (next: GlassOrderPayment[]) => void;
+  onCommitPayment?: (payment: GlassOrderPayment) => Promise<boolean>;
+  onCommitOrder?: (order: GlassOrder) => Promise<boolean>;
   showToast: (msg: string) => void;
   accounts: FinanceAccount[];
   today: string;
@@ -88,7 +93,7 @@ function newOrder(existing: GlassOrder[], workshop: WorkshopSettings): GlassOrde
   });
 }
 
-export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, showToast, accounts, today, lockedUntil, confirm }: Props) {
+export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, onCommitPayment, onCommitOrder, showToast, accounts, today, lockedUntil, confirm }: Props) {
   const liveOrders = orders.filter((row) => !row.isDeleted);
   const livePrices = distinctSupplierPrices(prices);
   const [view, setView] = useState<"orders" | "prices" | "debt">("orders");
@@ -107,6 +112,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   const [payOrderId, setPayOrderId] = useState("");
   const [payAccount, setPayAccount] = useState("");
   const [payAttempt, setPayAttempt] = useState(false);
+  const [commitBusy, setCommitBusy] = useState(false);
   const editing = liveOrders.find((row) => row.id === editingId) || null;
   const reviewContext = JSON.stringify([editingId, view, editing ? glassOrderReviewFingerprint(editing) : null, workshop.cutAllowanceMm, quotes.find(q => q.id === editing?.quoteId)?.items]);
   useEffect(() => setApprovedFingerprint(null), [reviewContext]);
@@ -144,12 +150,52 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
     return liveOrders.filter((order) => !q || `${order.orderCode} ${order.customerName} ${order.projectTitle} ${order.jobName} ${order.quoteCode}`.toLocaleLowerCase("tr").includes(q));
   }, [liveOrders, search]);
 
-  const saveOrder = (order: GlassOrder) => {
-    if (editing && order.id === editing.id && order.orderStatus !== editing.orderStatus && order.orderStatus !== "draft"
-      && !glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce üretim ölçülerini onaylayın."); return; }
+  const saveOrder = (order: GlassOrder, intent: "normal" | "return" | "legacy-price" = "normal") => {
+    const previous = orders.find(row => row.id === order.id);
+    if (previous) {
+      const problem = glassOrderMutationProblem(previous, order, payments, intent);
+      if (problem) { showToast(problem); return false; }
+      order = resetDraftPriceOnSpecificationChange(previous, order);
+      if (order.orderStatus !== previous.orderStatus && order.orderStatus !== "draft" && !glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce üretim ölçülerini onaylayın."); return false; }
+    }
     if (approvedFingerprint !== glassOrderReviewFingerprint(order)) setApprovedFingerprint(null);
     const next = { ...order, updatedAt: new Date().toISOString() };
     onOrders(orders.some((row) => row.id === next.id) ? orders.map((row) => row.id === next.id ? next : row) : [next, ...orders]);
+    return true;
+  };
+  const commitOrder = async (order: GlassOrder, intent: "normal" | "return" | "legacy-price" = "normal") => {
+    if (commitBusy) return false;
+    const previous = orders.find(row => row.id === order.id);
+    if (previous) {
+      const problem = glassOrderMutationProblem(previous, order, payments, intent);
+      if (problem) { showToast(problem); return false; }
+      if (order.orderStatus !== previous.orderStatus && order.orderStatus !== "draft" && !glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce üretim ölçülerini onaylayın."); return false; }
+    }
+    if (!onCommitOrder) return saveOrder(order, intent);
+    setCommitBusy(true);
+    try {
+      const ok = await onCommitOrder({ ...order, updatedAt: new Date().toISOString() });
+      if (!ok) showToast("Sipariş bulutta doğrulanamadı. Durumu değiştirmeden eşitleyin ve kontrol edin.");
+      return ok;
+    } finally { setCommitBusy(false); }
+  };
+  const commitPayment = async (payment: GlassOrderPayment) => {
+    if (commitBusy) return false;
+    if (!payment.isDeleted) {
+      const order = orders.find(row => row.id === payment.orderId);
+      const problem = order ? glassPaymentProblem(order, payment, payments) : "Sipariş bulunamadı.";
+      if (problem) { showToast(problem); return false; }
+    }
+    if (!onCommitPayment) {
+      onPayments(payments.some(row => row.id === payment.id) ? payments.map(row => row.id === payment.id ? payment : row) : [payment, ...payments]);
+      return true;
+    }
+    setCommitBusy(true);
+    try {
+      const ok = await onCommitPayment(payment);
+      if (!ok) showToast("Ödeme bulutta doğrulanmadı. Kasa ve borç değiştirilmedi; yeniden kayıt yapmadan önce eşitleyin.");
+      return ok;
+    } finally { setCommitBusy(false); }
   };
 
   const markOrdered = (order: GlassOrder) => {
@@ -164,8 +210,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
       return;
     }
     confirm({title:"Cam siparişi verildi mi?", message: formatTl(cost.payable) + " camcı borcu ana ekrana ve ön muhasebe özetine yansıyacak. Kasadan para çıkmayacak. Yalnızca siparişi gerçekten verdiyseniz onaylayın.", confirmLabel:"Sipariş verildi", onConfirm:()=>{
-      saveOrder({...order, orderStatus:"ordered", unitPriceOverride:cost.unitPrice});
-      showToast("Cam siparişi verildi; camcı borcu ana ekran ve muhasebeye işlendi.");
+      void commitOrder({...order, orderStatus:"ordered", unitPriceOverride:cost.unitPrice, issuedAt:new Date().toISOString()}).then(ok => { if (ok) showToast("Cam siparişi verildi; camcı borcu ana ekran ve muhasebeye işlendi."); });
     }});
   };
 
@@ -177,7 +222,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   };
 
   const applyPaste = () => {
-    if (!editing) return;
+    if (!editing || editing.orderStatus !== "draft") return;
     const parsed = parseBulkMeasures(pasteText);
     if (!parsed.length) { showToast("Yapıştırılan metinde ölçü bulunamadı."); return; }
     const lines = parsed.map((row) => emptyGlassLine({ id: crypto.randomUUID(), widthMm: row.widthMm, heightMm: row.heightMm, quantity: row.quantity, glassColor: editing.lines[0]?.glassColor, glassFeature: editing.lines[0]?.glassFeature }));
@@ -196,7 +241,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   // The dedicated document is outside the application's .no-print ancestor.
   const printNow = async (order: GlassOrder) => {
     if (!glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce geçerli ölçüleri kontrol edip onaylayın."); return; }
-    if (includeSupplierCost && supplierPriceProblem(order, livePrices)) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
+    if (includeSupplierCost && (order.orderStatus === "draft" ? supplierPriceProblem(order, livePrices) : !hasRecordedGlassCost(order,livePrices))) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
     const target = window.open("", "_blank");
     if (!target) { showToast("Yazdırma penceresi engellendi. Açılır pencerelere izin verin veya PDF indirin."); return; }
     target.opener = null;
@@ -222,7 +267,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   // Prepare once; the next tap shares the exact file synchronously, or downloads it.
   const preparePdf = async (order: GlassOrder) => {
     if (!glassOrderCanIssue(order, approvedFingerprint) || pdfBusy) return;
-    if (includeSupplierCost && supplierPriceProblem(order, livePrices)) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
+    if (includeSupplierCost && (order.orderStatus === "draft" ? supplierPriceProblem(order, livePrices) : !hasRecordedGlassCost(order,livePrices))) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
     setPdfBusy(true);
     try {
       const pdf = await buildPdf(order);
@@ -347,7 +392,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                 </div><p className="text-xs text-slate-400 mt-2">Yalnızca bu cam siparişinin maliyeti düşülür; diğer maliyetler ve vergi yükü dahil değildir. Net kâr değildir. Kayıtlı alış fiyatı yoksa fark hesaplanmaz.</p></details>
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950" disabled={priceUnknown} onClick={() => { setPayOrderId(order.id); setPayAmount(""); setPayAccount(""); setPayAttempt(false); }}>Ödeme kaydet</button>
+                    <button type="button" className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950" disabled={priceUnknown || commitBusy} onClick={() => { setPayOrderId(order.id); setPayAmount(""); setPayAccount(""); setPayAttempt(false); }}>Ödeme kaydet</button>
                     <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white" onClick={() => openDebtReview(order.id)}>Siparişi aç</button>
                   </div>
                   {payOrderId === order.id && <div className="space-y-2 rounded-xl border border-slate-700 p-3">
@@ -373,14 +418,17 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                       if (isLocked(today,lockedUntil)) { showToast("Bu tarih kapanmış döneme ait; ödeme kaydedilmedi."); return; }
                       const payment:GlassOrderPayment = {id:crypto.randomUUID(),orderId:order.id,amount,paidAt:today,method:account?.type==="bank"?"Havale/EFT":account?.type==="cash"?"Nakit":"Belirtilmemiş",note:glassPaymentAccountNote(account?.id||""),updatedAt:new Date().toISOString()};
                       confirm({title:"Camcı ödemesini kaydet",message:formatTl(amount)+(account?" • "+account.name+" hesabından düşülecek; cam borcu da azalacak.":" • Yalnızca cam borcu azalacak. Muhasebeye ikinci bir hareket eklenmeyecek."),confirmLabel:"Ödemeyi kaydet",onConfirm:()=>{
-                        onPayments([payment,...payments]); setPayOrderId(""); setPayAmount(""); setPayAccount(""); setPayAttempt(false); showToast(account?"Camcı ödemesi kaydedildi; kasa/banka ve cam borcu güncellendi.":"Camcı ödemesi kaydedildi; cam borcu güncellendi.");
+                        void commitPayment(payment).then(ok => {
+                          setPayOrderId(""); setPayAmount(""); setPayAccount(""); setPayAttempt(false);
+                          if (ok) showToast(account?"Camcı ödemesi kaydedildi; kasa/banka ve cam borcu güncellendi.":"Camcı ödemesi kaydedildi; cam borcu güncellendi.");
+                        });
                       }});
                     }}>Ödemeyi onayla</button>
                     <button type="button" className="ml-2 text-xs font-bold" onClick={()=>setPayOrderId("")}>Vazgeç</button>
                   </div>}
-                  {payments.some(p=>p.orderId===order.id&&!p.isDeleted) && <details className="glass-detail"><summary>Ödeme geçmişi ({payments.filter(p=>p.orderId===order.id&&!p.isDeleted).length})</summary>{payments.filter(p=>p.orderId===order.id&&!p.isDeleted).map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-slate-700 pt-2"><span>{p.paidAt} · {formatTl(p.amount)} · {glassPaymentAccountId(p)?"Muhasebeye bağlı":"Cam borcu kaydı"}</span><button type="button" className="text-rose-300 font-bold" disabled={isLocked(p.paidAt,lockedUntil)} title={isLocked(p.paidAt,lockedUntil) ? "Kapanmış dönem" : undefined} onClick={()=>{
+                  {payments.some(p=>p.orderId===order.id&&!p.isDeleted) && <details className="glass-detail"><summary>Ödeme geçmişi ({payments.filter(p=>p.orderId===order.id&&!p.isDeleted).length})</summary>{payments.filter(p=>p.orderId===order.id&&!p.isDeleted).map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-slate-700 pt-2"><span>{p.paidAt} · {formatTl(p.amount)} · {glassPaymentAccountId(p)?"Muhasebeye bağlı":"Cam borcu kaydı"}</span><button type="button" className="text-rose-300 font-bold" disabled={commitBusy || isLocked(p.paidAt,lockedUntil)} title={isLocked(p.paidAt,lockedUntil) ? "Kapanmış dönem" : undefined} onClick={()=>{
                     if(isLocked(p.paidAt,lockedUntil)){showToast("Bu ödeme kapanmış döneme ait; silinemez.");return;}
-                    confirm({title:"Camcı ödemesini geri al",message:glassPaymentAccountId(p)?"Bu ödeme kaydı iptal edilecek; camcı borcu ve kasa bakiyesi yeniden hesaplanacak.":"Bu ödeme kaydı iptal edilecek; yalnız camcı borcu yeniden hesaplanacak. Muhasebe hareketi değişmeyecek.",confirmLabel:"Ödemeyi geri al",onConfirm:()=>{onPayments(payments.map(x=>x.id===p.id?{...x,isDeleted:true,updatedAt:new Date().toISOString()}:x));showToast("Camcı ödemesi geri alındı; bakiyeler güncellendi.");}});
+                    confirm({title:"Camcı ödemesini geri al",message:glassPaymentAccountId(p)?"Bu ödeme kaydı iptal edilecek; camcı borcu ve kasa bakiyesi yeniden hesaplanacak.":"Bu ödeme kaydı iptal edilecek; yalnız camcı borcu yeniden hesaplanacak. Muhasebe hareketi değişmeyecek.",confirmLabel:"Ödemeyi geri al",onConfirm:()=>{void commitPayment({...p,isDeleted:true,updatedAt:new Date().toISOString()}).then(ok=>{if(ok)showToast("Camcı ödemesi geri alındı; bakiyeler güncellendi.");});}});
                   }}>Geri al</button></div>)}</details>}
                 </div>
               </div>
@@ -442,11 +490,18 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
           onApprove={checked => setApprovedFingerprint(checked && glassSupplierOrderReady(editing) ? glassOrderReviewFingerprint(editing) : null)}
           onSharePdf={() => sharePdf(editing)}
           onDownloadPdf={() => downloadPdf(editing)}
-          onChange={saveOrder}
+          onChange={next => next.orderStatus !== editing.orderStatus ? void commitOrder(next) : saveOrder(next)}
+          onCorrectLegacyPrice={value => {
+            const next={...editing,unitPriceOverride:value};
+            const problem=glassOrderMutationProblem(editing,next,payments,"legacy-price");
+            if(problem){showToast(problem);return;}
+            confirm({title:"Geçmiş alış fiyatını doğrula",message:"Yalnız eski, doğrulanmamış siparişin gerçek belgeye dayalı fiyatını girin. "+formatTl(calcGlassOrderCost(next,[]).payable)+" borç temeli olarak kaydedilecek.",confirmLabel:"Gerçek fiyatı doğrula",onConfirm:()=>{void commitOrder(next,"legacy-price").then(ok=>{if(ok)showToast("Geçmiş alış fiyatı doğrulandı.");});}});
+          }}
+          commitBusy={commitBusy}
           onMarkOrdered={() => markOrdered(editing)}
           onReturnDraft={() => {
             if (payments.some(p=>p.orderId===editing.id&&!p.isDeleted)) { showToast("Ödemesi bulunan sipariş taslağa dönemez; önce ödeme kayıtlarını kontrol edin."); return; }
-            confirm({title:"Siparişi taslağa döndür",message:"Camcıya gerçekten verilen sipariş iptal edildiyse veya yanlış işaretlendiyse taslağa döndürebilirsiniz. Açık camcı borcu özetlerden kaldırılır.",confirmLabel:"Taslağa döndür",onConfirm:()=>{setApprovedFingerprint(null);saveOrder({...editing,orderStatus:"draft"});showToast("Sipariş taslağa döndü; camcı borcu güncellendi.");}});
+            confirm({title:"Siparişi taslağa döndür",message:"Camcıya gerçekten verilen sipariş iptal edildiyse veya yanlış işaretlendiyse taslağa döndürebilirsiniz. Açık camcı borcu özetlerden kaldırılır.",confirmLabel:"Taslağa döndür",onConfirm:()=>{setApprovedFingerprint(null);void commitOrder({...editing,orderStatus:"draft",issuedAt:null,reopenedAt:new Date().toISOString(),unitPriceOverride:null},"return").then(ok=>{if(ok)showToast("Sipariş taslağa döndü; camcı borcu güncellendi.");});}});
           }}
           showToast={showToast}
           onBack={() => setEditingId(null)}
@@ -474,7 +529,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   );
 }
 
-function OrderEditor({ order, prices, customers, quotes, payments, workshop, inkSaver, onInkSaver, includeSupplierCost, onIncludeSupplierCost, pdfBusy, pdfReady, approved, onApprove, onSharePdf, onDownloadPdf, onChange, onMarkOrdered, onReturnDraft, onBack, backLabel, onOpenDebt, onPaste, onDuplicate, onPrint, onDelete, companyName, showToast }: {
+function OrderEditor({ order, prices, customers, quotes, payments, workshop, inkSaver, onInkSaver, includeSupplierCost, onIncludeSupplierCost, pdfBusy, pdfReady, approved, onApprove, onSharePdf, onDownloadPdf, onChange, onMarkOrdered, onReturnDraft, onCorrectLegacyPrice, commitBusy, onBack, backLabel, onOpenDebt, onPaste, onDuplicate, onPrint, onDelete, companyName, showToast }: {
   order: GlassOrder;
   prices: GlassSupplierPrice[];
   customers: CustomerLike[];
@@ -492,6 +547,8 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   onSharePdf: () => void;
   onDownloadPdf: () => void;
   onChange: (order: GlassOrder) => void;
+  onCorrectLegacyPrice: (value: number) => void;
+  commitBusy: boolean;
   onMarkOrdered: () => void;
   onReturnDraft: () => void;
   onBack: () => void;
@@ -504,13 +561,16 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   companyName: string;
   showToast: (msg: string) => void;
 }) {
+  const issued = order.orderStatus !== "draft";
+  const [legacyPrice, setLegacyPrice] = useState("");
+  useEffect(()=>setLegacyPrice(""),[order.id]);
   const cost = calcGlassOrderCost(order, prices);
   const balance = orderBalance(order, prices, payments);
   const profit = jobGlassProfit(order, prices, quotes.find(q => String(q.id) === String(order.quoteId))?.saleExVat);
   const measuresValid = glassSupplierOrderReady(order);
   const lineMeasureProps = (line: GlassOrder["lines"][number], field: "widthMm" | "heightMm" | "quantity", surface: string) => {
     const message = glassLineFieldErrors(line)[field];
-    return { "aria-label": field === "widthMm" ? "En (mm)" : field === "heightMm" ? "Boy (mm)" : "Adet", "aria-required": true,
+    return { disabled: issued || commitBusy, "aria-label": field === "widthMm" ? "En (mm)" : field === "heightMm" ? "Boy (mm)" : "Adet", "aria-required": true,
       "aria-invalid": Boolean(message), "aria-describedby": message ? `glass-error-${surface}-${line.id}-${field}` : undefined };
   };
   const lineMeasureError = (line: GlassOrder["lines"][number], field: "widthMm" | "heightMm" | "quantity", surface: string) => {
@@ -560,19 +620,20 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <button type="button" onClick={onBack} className="text-xs font-bold text-sky-300">← {backLabel}</button>
         <details className="glass-detail">
           <summary>Diğer işlemler</summary><div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onPaste} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">Toplu Ölçü Yapıştır</button>
+          <button type="button" disabled={issued || commitBusy} onClick={onPaste} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">Toplu Ölçü Yapıştır</button>
           <button type="button" onClick={onDuplicate} className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white"><Copy className="w-3.5 h-3.5" aria-hidden="true" /> Çoğalt</button>
         </div></details>
       </div>
+      {issued && <p className="text-xs text-slate-400">Verilmiş siparişin ölçü, fiyat ve maliyet alanları geçmiş kayıt olarak kilitlidir. Ödemesiz siparişi onayla taslağa döndürüp düzeltebilirsiniz.</p>}
       <div className="glass-supplier-banner">
         <div><h3>Camcı sipariş formu</h3><p>Yalnızca tedarikçiye gönderilecek ölçü, renk, cam özelliği ve teslim bilgileri.</p></div>
         <span>Müşteri teklifinden ayrı</span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <label className="text-[11px] text-slate-400">Sipariş kodu<input className={inputClass + " mt-1"} value={order.orderCode} onChange={(e) => onChange({ ...order, orderCode: e.target.value })} /></label>
+        <label className="text-[11px] text-slate-400">Sipariş kodu<input className={inputClass + " mt-1"} value={order.orderCode} disabled={issued || commitBusy} onChange={(e) => onChange({ ...order, orderCode: e.target.value })} /></label>
         <label className="text-[11px] text-slate-400">İş / proje adı<input className={inputClass + " mt-1"} value={order.jobName} onChange={(e) => onChange({ ...order, jobName: e.target.value, projectTitle: order.projectTitle || e.target.value })} /></label>
         <label className="text-[11px] text-slate-400">Müşteri
-          <select className={inputClass + " mt-1"} value={order.customerId} onChange={(e) => {
+          <select className={inputClass + " mt-1"} value={order.customerId} disabled={issued || commitBusy} onChange={(e) => {
             const customer = customers.find((row) => row.id === e.target.value);
             onChange({ ...order, customerId: e.target.value, customerName: customer?.name || order.customerName, customerPhone: customer?.phone || order.customerPhone, customerAddress: customer?.address || customer?.addresses?.[0] || order.customerAddress });
           }}>
@@ -583,7 +644,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <label className="text-[11px] text-slate-400">Müşteri adı<input className={inputClass + " mt-1"} value={order.customerName} onChange={(e) => onChange({ ...order, customerName: e.target.value })} /></label>
         <label className="text-[11px] text-slate-400">Müşteri telefon<input className={inputClass + " mt-1"} value={order.customerPhone} inputMode="tel" onChange={(e) => onChange({ ...order, customerPhone: e.target.value })} onBlur={() => onChange({ ...order, customerPhone: persistPhone(order.customerPhone) || order.customerPhone })} /></label>
         <label className="text-[11px] text-slate-400">Bağlı teklif
-          <select className={inputClass + " mt-1"} value={order.quoteId} onChange={(e) => {
+          <select className={inputClass + " mt-1"} value={order.quoteId} disabled={issued || commitBusy} onChange={(e) => {
             const quote = quotes.find((row) => String(row.id) === e.target.value) || null;
             if (!quote) {
               onChange({ ...order, quoteId: "", quoteCode: "" });
@@ -597,11 +658,11 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         </label>
         <label className="text-[11px] text-slate-400">Teslim tarihi<input className={inputClass + " mt-1"} type="date" value={order.deliveryDate} onChange={(e) => onChange({ ...order, deliveryDate: e.target.value })} /></label>
         <label className="text-[11px] text-slate-400">Sipariş durumu
-          <select className={inputClass + " mt-1"} value={order.orderStatus} onChange={(e) => requireReview(()=>onChange({ ...order, orderStatus: e.target.value as GlassOrderStatus }))} disabled={order.orderStatus==="draft"}>
+          <select className={inputClass + " mt-1"} value={order.orderStatus} onChange={(e) => requireReview(()=>onChange({ ...order, orderStatus: e.target.value as GlassOrderStatus }))} disabled={order.orderStatus==="draft" || commitBusy}>
             {Object.entries(GLASS_ORDER_STATUS_LABELS).filter(([id])=>order.orderStatus==="draft"?id==="draft":id!=="draft").map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </label>
-        <label className="text-[11px] text-slate-400">Müşteri satış tutarı (₺) · yalnızca firma içi<input className={inputClass + " mt-1"} type="number" value={order.salePrice} onChange={(e) => onChange({ ...order, salePrice: Number(e.target.value) || 0 })} /></label>
+        <label className="text-[11px] text-slate-400">Müşteri satış tutarı (₺) · yalnızca firma içi<input className={inputClass + " mt-1"} type="number" value={order.salePrice} disabled={issued || commitBusy} onChange={(e) => onChange({ ...order, salePrice: Number(e.target.value) || 0 })} /></label>
       </div>
 
       {linkedQuote && <GlassMeasurementGuide items={linkedQuote.items} allowanceMm={workshop.cutAllowanceMm} />}
@@ -617,12 +678,12 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
               <label className="text-[11px] text-slate-400">ADET<input className={inputClass + " mt-1"} type="number" {...lineMeasureProps(line, "quantity", "mobile")} value={line.quantity || ""} onChange={(e) => patchLine(line.id, { quantity: Number(e.target.value) || 0 })} />{lineMeasureError(line, "quantity", "mobile")}</label>
             </div>
             <div className="grid grid-cols-1 gap-2">
-              <select aria-label={"Cam rengi, " + (index+1) + ". satır"} className={inputClass} value={line.glassColor} onChange={(e) => patchLine(line.id, { glassColor: e.target.value })}>{(GLASS_COLORS.includes(line.glassColor) ? GLASS_COLORS : [line.glassColor, ...GLASS_COLORS]).map((color) => <option key={color}>{color}</option>)}</select>
-              <select aria-label={"Cam özelliği, " + (index+1) + ". satır"} className={inputClass} value={line.glassFeature} onChange={(e) => patchLine(line.id, { glassFeature: e.target.value })}>{(GLASS_FEATURES.includes(line.glassFeature) ? GLASS_FEATURES : [line.glassFeature, ...GLASS_FEATURES]).map((feature) => <option key={feature}>{feature}</option>)}</select>
-              <input aria-label={"Cephe veya not, " + (index+1) + ". satır"} className={inputClass} value={line.note} onChange={(e) => patchLine(line.id, { note: e.target.value })} placeholder="Cephe / not (opsiyonel)" />
-              <input aria-label={"Delik, " + (index+1) + ". satır"} className={inputClass} value={line.holeNote} onChange={(e) => patchLine(line.id, { holeNote: e.target.value })} placeholder="Delik (opsiyonel)" />
+              <select aria-label={"Cam rengi, " + (index+1) + ". satır"} className={inputClass} value={line.glassColor} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { glassColor: e.target.value })}>{(GLASS_COLORS.includes(line.glassColor) ? GLASS_COLORS : [line.glassColor, ...GLASS_COLORS]).map((color) => <option key={color}>{color}</option>)}</select>
+              <select aria-label={"Cam özelliği, " + (index+1) + ". satır"} className={inputClass} value={line.glassFeature} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { glassFeature: e.target.value })}>{(GLASS_FEATURES.includes(line.glassFeature) ? GLASS_FEATURES : [line.glassFeature, ...GLASS_FEATURES]).map((feature) => <option key={feature}>{feature}</option>)}</select>
+              <input aria-label={"Cephe veya not, " + (index+1) + ". satır"} className={inputClass} value={line.note} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { note: e.target.value })} placeholder="Cephe / not (opsiyonel)" />
+              <input aria-label={"Delik, " + (index+1) + ". satır"} className={inputClass} value={line.holeNote} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { holeNote: e.target.value })} placeholder="Delik (opsiyonel)" />
             </div>
-            <button type="button" className="text-xs font-bold text-rose-300" onClick={() => onChange({ ...order, lines: order.lines.filter((row) => row.id !== line.id) })}>Satırı sil</button>
+            <button type="button" className="text-xs font-bold text-rose-300" disabled={issued || commitBusy} onClick={() => onChange({ ...order, lines: order.lines.filter((row) => row.id !== line.id) })}>Satırı sil</button>
           </div>
         ))}
       </div>
@@ -640,20 +701,20 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
                 <td><input type="number" {...lineMeasureProps(line, "heightMm", "desktop")} value={line.heightMm || ""} onChange={(e) => patchLine(line.id, { heightMm: Number(e.target.value) || 0 })} />{lineMeasureError(line, "heightMm", "desktop")}</td>
                 <td><input type="number" {...lineMeasureProps(line, "quantity", "desktop")} value={line.quantity || ""} onChange={(e) => patchLine(line.id, { quantity: Number(e.target.value) || 0 })} />{lineMeasureError(line, "quantity", "desktop")}</td>
                 <td className="glass-money text-sky-300 font-bold">{lineM2(line).toFixed(2)}</td>
-                <td><select aria-label={"Cam rengi, " + (index+1) + ". satır"} value={line.glassColor} onChange={(e) => patchLine(line.id, { glassColor: e.target.value })}>{(GLASS_COLORS.includes(line.glassColor) ? GLASS_COLORS : [line.glassColor, ...GLASS_COLORS]).map((color) => <option key={color}>{color}</option>)}</select></td>
-                <td><select aria-label={"Cam özelliği, " + (index+1) + ". satır"} value={line.glassFeature} onChange={(e) => patchLine(line.id, { glassFeature: e.target.value })}>{(GLASS_FEATURES.includes(line.glassFeature) ? GLASS_FEATURES : [line.glassFeature, ...GLASS_FEATURES]).map((feature) => <option key={feature}>{feature}</option>)}</select></td>
-                <td><input aria-label={"Cephe veya not, " + (index+1) + ". satır"} value={line.note} onChange={(e) => patchLine(line.id, { note: e.target.value })} placeholder="cephe" /></td>
-                <td><input aria-label={"Delik, " + (index+1) + ". satır"} value={line.holeNote} onChange={(e) => patchLine(line.id, { holeNote: e.target.value })} placeholder="opsiyonel" /></td>
-                <td><button type="button" className="text-rose-300" onClick={() => onChange({ ...order, lines: order.lines.filter((row) => row.id !== line.id) })} aria-label="Satırı sil"><Trash2 className="w-4 h-4" /></button></td>
+                <td><select aria-label={"Cam rengi, " + (index+1) + ". satır"} value={line.glassColor} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { glassColor: e.target.value })}>{(GLASS_COLORS.includes(line.glassColor) ? GLASS_COLORS : [line.glassColor, ...GLASS_COLORS]).map((color) => <option key={color}>{color}</option>)}</select></td>
+                <td><select aria-label={"Cam özelliği, " + (index+1) + ". satır"} value={line.glassFeature} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { glassFeature: e.target.value })}>{(GLASS_FEATURES.includes(line.glassFeature) ? GLASS_FEATURES : [line.glassFeature, ...GLASS_FEATURES]).map((feature) => <option key={feature}>{feature}</option>)}</select></td>
+                <td><input aria-label={"Cephe veya not, " + (index+1) + ". satır"} value={line.note} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { note: e.target.value })} placeholder="cephe" /></td>
+                <td><input aria-label={"Delik, " + (index+1) + ". satır"} value={line.holeNote} disabled={issued || commitBusy} onChange={(e) => patchLine(line.id, { holeNote: e.target.value })} placeholder="opsiyonel" /></td>
+                <td><button type="button" className="text-rose-300" disabled={issued || commitBusy} onClick={() => onChange({ ...order, lines: order.lines.filter((row) => row.id !== line.id) })} aria-label="Satırı sil"><Trash2 className="w-4 h-4" /></button></td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" onClick={() => onChange({ ...order, lines: [...order.lines, emptyGlassLine({ id: crypto.randomUUID(), glassColor: order.lines[0]?.glassColor, glassFeature: order.lines[0]?.glassFeature })] })} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">+ Satır ekle</button>
+        <button type="button" disabled={issued || commitBusy} onClick={() => onChange({ ...order, lines: [...order.lines, emptyGlassLine({ id: crypto.randomUUID(), glassColor: order.lines[0]?.glassColor, glassFeature: order.lines[0]?.glassFeature })] })} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">+ Satır ekle</button>
         {linkedQuote && (
-          <button type="button" onClick={() => fillFromQuote(linkedQuote, true)} className="rounded-xl bg-sky-500/20 border border-sky-500/30 px-3 py-2 text-xs font-bold text-sky-200">Ölçüleri Tekliften Doldur</button>
+          <button type="button" disabled={issued || commitBusy} onClick={() => fillFromQuote(linkedQuote, true)} className="rounded-xl bg-sky-500/20 border border-sky-500/30 px-3 py-2 text-xs font-bold text-sky-200">Ölçüleri Tekliften Doldur</button>
         )}
       </div>
 
@@ -661,13 +722,14 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM ADET</div><div className="glass-money font-black text-white">{cost.totalQty}</div></div>
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM M2</div><div className="glass-money font-black text-white">{cost.totalM2.toFixed(2)}</div></div>
         <label className="rounded-xl bg-slate-950 p-3 min-w-0 text-[11px] text-slate-500">Birim m² fiyat
-          <input id="glass-unit-price" aria-invalid={reviewAttempt && !(cost.unitPrice>0)} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? (order.orderStatus !== "draft" || supplierPriceProblem(order, prices) ? "" : cost.unitPrice)} onChange={(e) => {e.currentTarget.removeAttribute("aria-invalid"); onChange({ ...order, unitPriceOverride: e.target.value === "" ? null : Number(e.target.value) });}} />
+          <input id="glass-unit-price" disabled={issued || commitBusy} min="0" step="any" aria-invalid={reviewAttempt && !(cost.unitPrice>0)} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? (order.orderStatus !== "draft" || supplierPriceProblem(order, prices) ? "" : cost.unitPrice)} onChange={(e) => {e.currentTarget.removeAttribute("aria-invalid"); onChange({ ...order, unitPriceOverride: e.target.value === "" || Number(e.target.value) < 0 ? null : Number(e.target.value) });}} />
         </label>
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">Camcıya ödenecek</div><div className="glass-money font-black text-amber-300">{(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</div></div>
       </div>
 
+      {issued && !(Number(order.unitPriceOverride)>0) && <div className="flex flex-wrap gap-2 items-end"><label className="text-xs">Geçmiş belgeye ait gerçek m² alış fiyatı<input type="number" min="0.01" step="any" className={inputClass} value={legacyPrice} onChange={e=>setLegacyPrice(e.target.value)}/></label><button type="button" className="rounded-xl bg-sky-500 text-slate-950 px-3 py-2 text-xs font-bold" disabled={commitBusy || !(Number(legacyPrice)>0)} onClick={()=>onCorrectLegacyPrice(Number(legacyPrice))}>Geçmiş fiyatı doğrula</button></div>}
       <div className="flex flex-wrap items-center gap-3">
-        <label className="inline-flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={order.vatEnabled} onChange={(e) => onChange({ ...order, vatEnabled: e.target.checked })} /> Cama KDV ekle (%{order.vatRate})</label>
+        <label className="inline-flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={order.vatEnabled} disabled={issued || commitBusy} onChange={(e) => onChange({ ...order, vatEnabled: e.target.checked })} /> Cama KDV ekle (%{order.vatRate})</label>
 
 
         <span className="text-xs text-slate-400">Ödeme: {order.orderStatus === "draft" ? "Henüz borç oluşmadı" : !hasRecordedGlassCost(order, prices) ? "Fiyat doğrulanmalı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]} • {!profit.costKnown ? "Cam sonrası fark hesaplanmadı" : "Cam sonrası fark " + formatTl(profit.margin)} • {profit.vatBasisKnown ? "KDV hariç" : "Satış KDV bilgisi yok"}</span>
@@ -704,9 +766,9 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <div className="glass-order-confirmation">
           <strong className="text-sm">{order.orderStatus==="draft"?"Taslak kaydedildi · borç henüz oluşmadı":"Sipariş verildi · borç muhasebe özetinde"}</strong>
           <p className="text-xs text-slate-400">{order.orderStatus === "draft" ? "PDF paylaşımı borç oluşturmaz. Camcıya gerçekten sipariş verdiğinizde aşağıdaki düğmeyi kullanın." : "Sipariş kaydı ön muhasebe ve ana ekranla eşleşir. Ödemeleri Camcı Borç bölümünden takip edin."}</p>
-          {order.orderStatus==="draft" && <button type="button" onClick={()=>requireReview(onMarkOrdered)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</button>}
+          {order.orderStatus==="draft" && <button type="button" disabled={commitBusy} onClick={()=>requireReview(onMarkOrdered)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</button>}
           {order.orderStatus!=="draft" && <button type="button" onClick={onOpenDebt} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Camcı Borç ve ödemeleri aç</button>}
-          {order.orderStatus!=="draft" && <button type="button" onClick={onReturnDraft} className="text-xs font-bold text-rose-300">Yanlış işaretlendi / sipariş iptal edildi</button>}
+          {order.orderStatus!=="draft" && <button type="button" disabled={commitBusy} onClick={onReturnDraft} className="text-xs font-bold text-rose-300">Yanlış işaretlendi / sipariş iptal edildi</button>}
         </div>
         <p className="text-[11px] text-slate-400">Müşteri adı, telefonu, adresi ve satış tutarı camcı belgesine eklenmez. WhatsApp metni Ayarlar’daki camcı numarasına açılır{workshop.supplierWhatsapp ? "." : " — numara yoksa sohbet seçilir."}</p>
 

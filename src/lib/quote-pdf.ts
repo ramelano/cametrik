@@ -2,6 +2,7 @@
 // okuyamadığı için yakalamadan önce hesaplanmış stiller RGB olarak gömülür.
 
 import { buildPdfFromJpegPages, downloadPdfFile, type JpegPdfPage } from "./glass-order-pdf";
+import { assertQuoteDocumentFits } from "./quote-pages";
 
 export type QuotePdfResult = {
   blob: Blob;
@@ -172,6 +173,7 @@ async function rasterizeSheet(sheet: HTMLElement): Promise<HTMLCanvasElement> {
 }
 
 export async function renderQuoteJpegPages(root: ParentNode = document): Promise<JpegPdfPage[]> {
+  assertQuoteDocumentFits(root);
   const sheets = Array.from(root.querySelectorAll<HTMLElement>("#a4-print-root .a4-sheet"));
   if (!sheets.length) throw new Error("A4 teklif sayfası bulunamadı.");
   const pages: JpegPdfPage[] = [];
@@ -256,5 +258,6 @@ export function printHtmlFallback(title: string, html: string) {
  * rules hide the workspace and preserve both the A4 layout and watermark.
  * Copying innerHTML to an unstyled popup discarded those styles. */
 export function printQuoteFallback() {
+  assertQuoteDocumentFits(document);
   window.print();
 }

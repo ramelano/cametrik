@@ -24,13 +24,11 @@ export function relativeDue(iso: string, today: string) {
 }
 /** "1.250,50" / "1250.5" / "₺ 1 250" → 1250.5 (Türkçe yazımı anlar). */
 export function parseAmount(input: unknown) {
-  let s = String(input ?? "").replace(/[₺\s]/g, "").replace(/TL$/i, "");
-  if (!s) return NaN;
-  if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
-  else if ((s.match(/\./g) || []).length > 1) s = s.replace(/\./g, "");
-  else if (/^\d{1,3}\.\d{3}$/.test(s)) s = s.replace(".", "");
-  const n = Number(s);
-  return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
+  const raw=String(input??"").trim().replace(/^₺\s*/,"").trim();
+  const negative=raw.startsWith("-")||raw.startsWith("−");
+  const unsigned=negative?raw.slice(1).trim():raw.startsWith("+")?raw.slice(1).trim():raw;
+  const value=parseMoneyEntry(unsigned);
+  return negative?-value:value;
 }
 
 /** Strict, positive TL entry parser. Accepts TR grouping or a decimal dot with 1–2 digits;

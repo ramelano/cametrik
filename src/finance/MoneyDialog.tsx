@@ -1,7 +1,7 @@
 // "Para Geldi" / "Para Çıktı": kısa, adım adım, Türkçe ve teknik olmayan form.
 import React, { useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Banknote, Briefcase, Camera, Check, ChevronLeft, Coins, Fuel, Hammer, House, Lock, Package, Paperclip, Percent, Receipt, Truck, Undo2, User, Users, Wallet, Wrench, Zap } from "lucide-react";
-import { DOCUMENT_TYPES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, PAYMENT_METHODS, VAT_RATES, addDays, isLocked, nextDocumentNo, round2, type CustomerLike, type FinanceAccount, type FinanceCheque, type FinanceEntry, type FinanceInstallment, type FinanceParty, type JobStatus } from "./model";
+import { DOCUMENT_TYPES, EXPENSE_CATEGORIES, INCOME_CATEGORIES, PAYMENT_METHODS, VAT_RATES, addDays, isLocked, nextDocumentNo, round2, suggestedReceiptVatRate, type CustomerLike, type FinanceAccount, type FinanceCheque, type FinanceEntry, type FinanceInstallment, type FinanceParty, type JobStatus } from "./model";
 import { Field, Sheet, MoneyAmountInput, formatMoneyEntry, parseMoneyEntry, tl, dateTR } from "./ui";
 import type { ReceiptApi } from "./receipts";
 
@@ -53,7 +53,7 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
   const [method, setMethod] = useState(editing ? editing.paymentMethod || "" : intent.method || "Nakit");
   const [accountId, setAccountId] = useState(editing?.accountId || defaultAccountId || accounts[0]?.id || "");
   const [date, setDate] = useState(editing?.date || today);
-  const [vatRate, setVatRate] = useState<number | null>(editing ? (editing.vatRate ?? null) : intent.category === "Maaş" ? null : vatEnabled ? defaultVatRate : null);
+  const [vatRate, setVatRate] = useState<number | null>(editing ? (editing.vatRate ?? null) : intent.category === "Maaş" ? null : suggestedReceiptVatRate(isIn ? presetJob?.job : undefined, vatEnabled, defaultVatRate));
   const [description, setDescription] = useState(editing?.description && editing.description !== "Açıklama eklenmedi" ? editing.description : intent.installment?.description || "");
   const [payee, setPayee] = useState(!isIn ? editing?.customerName || intent.installment?.customerName || "" : "");
   const [costJobId, setCostJobId] = useState(() => (!isIn ? jobByQuote(editing?.quoteId || intent.installment?.quoteId, editing?.quoteCode || intent.installment?.quoteCode)?.job.id || "" : ""));
@@ -82,6 +82,7 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
     if (!date) { showToast("Tarih seçin."); setStep(2); return; }
     if (isLocked(date, lockedUntil) || (editing && isLocked(editing.date, lockedUntil))) { showToast("Bu tarih kapanmış döneme ait (" + lockedUntil.split("-").reverse().join(".") + " ve öncesi). Ayarlar'dan dönem kilidini açabilirsiniz."); return; }
     if (newCheque && !chequeDue) { showToast("Çek/senet vade tarihini girin."); setStep(2); return; }
+    if (partyId && !liveParties.some(p=>p.id===partyId)) {showToast("Geçerli cari seçin; silinmiş cariyi önce geri yükleyin.");setStep(3);return;}
     if ((category === "Tedarikçi ödemesi" || category === "Maaş") && !partyId && !payee.trim()) { showToast("Kime ödendiğini seçin."); setStep(3); return; }
     if (isRefund && !customerName) { showToast("İade için müşteri seçin."); setStep(1); return; }
     setBusy(true);
@@ -113,8 +114,8 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
       category: isIn ? category || (selectedJob ? "Tahsilat" : "Diğer gelir") : isRefund ? "Müşteriye iade" : category || "Diğer gider",
       customerName: installment ? installment.customerName : isIn || isRefund ? customerName : party ? party.name : payee.trim(),
       customerId: installment ? installment.customerId || customerId : isIn || isRefund ? customerId : "",
-      quoteId: installment ? installment.quoteId || "" : job ? job.job.id : "",
-      quoteCode: installment ? installment.quoteCode || "" : job ? job.job.orderCode : "",
+      quoteId: installment ? installment.quoteId || "" : job ? job.job.id : editing && !jobByQuote(editing.quoteId, editing.quoteCode) && lower(customerName) === lower(editing.customerName) ? editing.quoteId || "" : "",
+      quoteCode: installment ? installment.quoteCode || "" : job ? job.job.orderCode : editing && !jobByQuote(editing.quoteId, editing.quoteCode) && lower(customerName) === lower(editing.customerName) ? editing.quoteCode || "" : "",
       installmentId: intent.installment?.id || editing?.installmentId || "",
       attachmentPath,
       dueDate: outCheque ? chequeDue : editing?.dueDate || "",
@@ -173,7 +174,7 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
             {openJobs.length > 5 && <input className="fx-input" value={jobSearch} onChange={(e) => setJobSearch(e.target.value)} placeholder="Müşteri veya iş ara" aria-label="İş ara" />}
             <div className="fx-pick-list">
               {filteredJobs.map((j) => (
-                <button key={j.job.id} type="button" className={"fx-pick" + (target.type === "job" && target.jobId === j.job.id ? " is-selected" : "")} onClick={() => { setTarget({ type: "job", jobId: j.job.id }); setCategory("Tahsilat"); if (!editing) setAmountText(String(j.remaining).replace(".", ",")); setStep(2); }}>
+                <button key={j.job.id} type="button" className={"fx-pick" + (target.type === "job" && target.jobId === j.job.id ? " is-selected" : "")} onClick={() => { setTarget({ type: "job", jobId: j.job.id }); setCategory("Tahsilat"); if (!editing) { setAmountText(String(j.remaining).replace(".", ",")); setVatRate(suggestedReceiptVatRate(j.job, vatEnabled, defaultVatRate)); } setStep(2); }}>
                   <span className="fx-pick-ic"><Briefcase className="w-4 h-4" /></span>
                   <span className="fx-pick-main"><b>{j.job.customerName}</b><small>{j.job.orderCode}{j.job.projectTitle ? " • " + j.job.projectTitle : ""}</small></span>
                   <span className="fx-pick-amt"><small>Kalan</small><b>{tl(j.remaining)}</b></span>
@@ -185,12 +186,12 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
           <div className="fx-choice-row">
             <label className={"fx-choice" + (target.type === "customer" ? " is-selected" : "")}>
               <User className="w-4 h-4" /><span>Bir müşteriden (işe bağlamadan)</span>
-              <select value={target.type === "customer" ? target.key : ""} onChange={(e) => { if (e.target.value) { setTarget({ type: "customer", key: e.target.value }); setCategory("Tahsilat"); } }} aria-label="Müşteri seç">
+              <select value={target.type === "customer" ? target.key : ""} onChange={(e) => { if (e.target.value) { setTarget({ type: "customer", key: e.target.value }); setCategory("Tahsilat"); if (!editing) setVatRate(suggestedReceiptVatRate(undefined,vatEnabled,defaultVatRate)); } }} aria-label="Müşteri seç">
                 <option value="">Müşteri seçin…</option>
                 {customers.map((c) => <option key={c.id} value={lower(c.name)}>{c.name}</option>)}
               </select>
             </label>
-            <button type="button" className={"fx-choice" + (target.type === "none" && category === "Diğer gelir" ? " is-selected" : "")} onClick={() => { setTarget({ type: "none" }); setCategory("Diğer gelir"); setStep(2); }}><Coins className="w-4 h-4" /><span>Diğer gelir (müşterisiz)</span></button>
+            <button type="button" className={"fx-choice" + (target.type === "none" && category === "Diğer gelir" ? " is-selected" : "")} onClick={() => { setTarget({ type: "none" }); setCategory("Diğer gelir"); if (!editing) setVatRate(suggestedReceiptVatRate(undefined,vatEnabled,defaultVatRate)); setStep(2); }}><Coins className="w-4 h-4" /><span>Diğer gelir (müşterisiz)</span></button>
           </div>
           <p className="fx-hint">İşe bağlamadığınız müşteri ödemeleri, o müşterinin en eski açık işinden başlayarak düşülür.</p>
         </div>
@@ -248,14 +249,15 @@ export function MoneyDialog({ intent, installmentLimit, jobs, customers, account
             </div>))}
           <div className="fx-grid2">
             {accounts.length > 1 && !(newCheque && isIn) && <Field label={isIn ? "Hangi hesaba girdi?" : (newCheque && !isIn) ? "Hangi hesaptan ödenecek?" : "Hangi hesaptan çıktı?"}>
-              <select className="fx-input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.filter((a) => !a.isArchived || a.id === accountId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+              <select className="fx-input" value={accountId} onChange={(e) => setAccountId(e.target.value)}>{accounts.filter((a) => (a.id!==chequeAccountId && !a.isDeleted && !a.isArchived) || a.id===accountId).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
             </Field>}
             <Field label="Tarih"><input className="fx-input" type="date" aria-invalid={attempted&&(!date||isLocked(date,lockedUntil))} value={date} max="2100-12-31" onChange={(e) => setDate(e.target.value)} /></Field>
             {(vatEnabled || (editing && editing.vatRate != null)) && <Field label="KDV oranı" hint={vatRate ? "İçindeki KDV: " + tl(Number.isFinite(amount) ? round2(amount * vatRate / (100 + vatRate)) : 0) : undefined}>
               <select className="fx-input" value={vatRate == null ? "" : String(vatRate)} onChange={(e) => setVatRate(e.target.value === "" ? null : Number(e.target.value))}>
                 <option value="">KDV yok / takip etme</option>
-                {VAT_RATES.map((r) => <option key={r} value={r}>%{r}</option>)}
+                {[...new Set([...VAT_RATES, ...(vatRate != null ? [vatRate] : []), ...(selectedJob?.job.vatRate != null ? [selectedJob.job.vatRate] : [])])].sort((a,b)=>a-b).map((r) => <option key={r} value={r}>%{r}</option>)}
               </select>
+              {isIn && selectedJob?.job.vatRate !== undefined && <small className="fx-hint">Teklifte kayıtlı KDV oranı önerilir; makbuzun gerçek oranını değiştirebilirsiniz.</small>}
             </Field>}
           </div>
         </div>

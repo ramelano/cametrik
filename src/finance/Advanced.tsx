@@ -4,13 +4,13 @@ import React, { useMemo, useState } from "react";
 import { ArrowDownLeft, ArrowUpRight, Banknote, Calculator, CircleCheck, Download, FileSpreadsheet, FileText, HardDriveDownload, Lock, LockOpen, Pencil, Plus, Printer, Search, Trash2, TriangleAlert, Truck, Undo2, Upload, Users } from "lucide-react";
 import {
   CHEQUE_STATUS_LABELS, DOCUMENT_TYPES, EXPENSE_CATEGORIES, IMPORT_TEMPLATE_HEADER, PARTY_KIND_LABELS, TRY_DENOMINATIONS,
-  accountBalances, billPayments, chequeSummary, countFromBreakdown, docLabel, importEntriesFromCsv, isLocked, partyBalances, partyStatement, round2, salaryOverview, monthOf,
+  accountBalances, partyHasHistory, buildOutgoingChequeSettlement, billPayments, chequeSummary, countFromBreakdown, docLabel, importEntriesFromCsv, isLocked, partyBalances, partyStatement, round2, salaryOverview, monthOf,
   type CustomerLike, type FinanceAccount, type FinanceBill, type FinanceCashCount, type FinanceCheque, type FinanceEntry, type FinanceExtras, type FinanceParty, type JobLike, type PartyKind,
 } from "./model";
 import { Empty, Field, Segmented, Sheet, MoneyAmountInput, formatMoneyEntry, parseMoneyEntry, dateTR, parseAmount, relativeDue, tl } from "./ui";
 import { exportCsv, exportExcel, openTablePdf } from "./exports";
 import { ExportMenu, type ExportCompany } from "./ExportMenu";
-import type { MoneyIntent } from "./MoneyDialog";
+import type { MoneyIntent, MoneyExtra } from "./MoneyDialog";
 
 type Confirm = (o: { title: string; message: string; confirmLabel: string; onConfirm: () => void }) => void;
 const nowIso = () => new Date().toISOString();
@@ -21,7 +21,7 @@ const upsert = <T extends { id: string }>(list: T[], item: T) => (list.some((x) 
 export type AdvancedProps = {
   entries: FinanceEntry[]; extras: FinanceExtras; jobs: JobLike[]; customers: CustomerLike[]; accounts: FinanceAccount[];
   defaultAccountId: string; chequeAccountId: string; company: ExportCompany; today: string; lockedUntil: string;
-  onOpenMoney: (i: MoneyIntent) => void; onSaveEntry: (e: FinanceEntry) => boolean | void; onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
+  onOpenMoney: (i: MoneyIntent) => void; onSaveEntry: (e: FinanceEntry, extra?: MoneyExtra) => boolean | void; onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
   showToast: (m: string) => void; confirm: Confirm;
 };
 
@@ -29,11 +29,12 @@ export type AdvancedProps = {
 export function PartiesPane(props: AdvancedProps) {
   const { extras, entries, company, today } = props;
   const [q, setQ] = useState("");
+  const [showArchived,setShowArchived]=useState(false);
   const [editing, setEditing] = useState<FinanceParty | "new" | null>(null);
   const [bill, setBill] = useState<{ partyId?: string; bill?: FinanceBill } | null>(null);
   const [statement, setStatement] = useState<FinanceParty | null>(null);
   const balances = useMemo(() => partyBalances(extras.parties, extras.bills, entries), [extras.parties, extras.bills, entries]);
-  const list = balances.filter((b) => !b.party.isArchived && lower(b.party.name + " " + (b.party.phone || "") + " " + (b.party.taxNo || "")).includes(lower(q)));
+  const list = balances.filter((b) => (!b.party.isArchived || showArchived || b.balance!==0) && lower(b.party.name + " " + (b.party.phone || "") + " " + (b.party.taxNo || "")).includes(lower(q)));
   const totalDebt = round2(balances.reduce((s, b) => s + Math.max(0, b.balance), 0));
   const openBills = balances.reduce((s, b) => s + b.openBills, 0);
   const bills = extras.bills.filter((b) => !b.isDeleted).sort((a, b) => b.date.localeCompare(a.date));
@@ -58,8 +59,8 @@ export function PartiesPane(props: AdvancedProps) {
         <header><h2><Truck className="w-4 h-4" /> Cariler (tedarikçi, usta, taşeron)</h2>
           <div className="fx-head-tools">
             <div className="fx-search"><Search className="w-4 h-4" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari ara" aria-label="Cari ara" /></div>
-            <ExportMenu company={company} build={exportSpec} disabled={!balances.length} />
-            <button type="button" className="fx-btn is-ghost is-sm" disabled={!balances.length} onClick={() => setBill({})}><FileText className="w-4 h-4" /> Alış / borç ekle</button>
+            <label className="fx-check"><input type="checkbox" checked={showArchived} onChange={e=>setShowArchived(e.target.checked)}/> Arşivdekiler</label><ExportMenu company={company} build={exportSpec} disabled={!balances.length} />
+            <button type="button" className="fx-btn is-ghost is-sm" disabled={!balances.some(b=>!b.party.isArchived&&!b.party.isDeleted)} onClick={() => setBill({})}><FileText className="w-4 h-4" /> Alış / borç ekle</button>
             <button type="button" className="fx-btn is-primary is-sm" onClick={() => setEditing("new")}><Plus className="w-4 h-4" /> Cari ekle</button>
           </div></header>
         <p className="fx-hint">Veresiye aldığınız malzemeyi “Alış / borç ekle” ile yazın, ödediğinizde “Ödeme yap” deyin. Bakiye, tedarikçiye kalan borcunuzu gösterir. Müşteri alacakları “Alacaklar” sekmesindedir.</p>
@@ -69,12 +70,12 @@ export function PartiesPane(props: AdvancedProps) {
               <li key={b.party.id} className="fx-party">
                 <button type="button" className="fx-party-main" onClick={() => setStatement(b.party)}>
                   <span className="fx-pick-ic">{b.party.kind === "supplier" ? <Truck className="w-4 h-4" /> : <Users className="w-4 h-4" />}</span>
-                  <span className="fx-party-text"><b title={b.party.name}>{b.party.name}</b><small>{PARTY_KIND_LABELS[b.party.kind]}{b.party.phone ? " • " + b.party.phone : ""}{b.openBills ? " • " + b.openBills + " açık alış" : ""}</small></span>
+                  <span className="fx-party-text"><b title={b.party.name}>{b.party.name}</b><small>{PARTY_KIND_LABELS[b.party.kind]}{b.party.isArchived?" • arşivde":""}{b.party.phone ? " • " + b.party.phone : ""}{b.openBills ? " • " + b.openBills + " açık alış" : ""}</small></span>
                   <span className={"fx-party-bal" + (b.balance > 0 ? " is-out" : b.balance < 0 ? " is-in" : "")}><small>{b.balance > 0 ? "Borcumuz" : b.balance < 0 ? "Alacağımız" : "Bakiye"}</small><b>{tl(Math.abs(b.balance))}</b></span>
                 </button>
                 <span className="fx-party-actions">
-                  <button type="button" className="fx-btn is-sm is-primary is-out" onClick={() => props.onOpenMoney({ direction: "out", partyId: b.party.id, amount: b.balance > 0 ? b.balance : undefined })}><ArrowUpRight className="w-4 h-4" /> Ödeme yap</button>
-                  <button type="button" className="fx-btn is-sm is-ghost" onClick={() => setBill({ partyId: b.party.id })}><Plus className="w-4 h-4" /> Alış</button>
+                  <button type="button" className="fx-btn is-sm is-primary is-out" disabled={!!b.party.isDeleted} onClick={() => props.onOpenMoney({ direction: "out", partyId: b.party.id, amount: b.balance > 0 ? b.balance : undefined })}><ArrowUpRight className="w-4 h-4" /> Ödeme yap</button>
+                  <button type="button" className="fx-btn is-sm is-ghost" disabled={!!(b.party.isArchived||b.party.isDeleted)} onClick={() => setBill({ partyId: b.party.id })}><Plus className="w-4 h-4" /> Alış</button>
                   <button type="button" className="fx-btn is-sm is-ghost" onClick={() => setStatement(b.party)}><FileText className="w-4 h-4" /> Ekstre</button>
                   <button type="button" className="fx-icon-btn" aria-label="Cariyi düzenle" onClick={() => setEditing(b.party)}><Pencil className="w-4 h-4" /></button>
                 </span>
@@ -91,24 +92,26 @@ export function PartiesPane(props: AdvancedProps) {
             <button type="button" className="fx-icon-btn is-danger" aria-label="Alışı sil" disabled={isLocked(b.date, props.lockedUntil)} onClick={() => props.confirm({ title: "Alışı sil", message: tl(b.amount) + " tutarındaki alış kaydı silinsin mi? Cari bakiyesi yeniden hesaplanır.", confirmLabel: "Evet, sil", onConfirm: () => props.onUpdateExtras((p) => ({ ...p, bills: p.bills.map((x) => (x.id === b.id ? softDelete(x) : x)) })) })}><Trash2 className="w-4 h-4" /></button></li>
         ); })}</ul>
       </section>}
-      {editing && <PartyDialog party={editing === "new" ? null : editing} onClose={() => setEditing(null)}
+      {editing && <PartyDialog party={editing === "new" ? null : editing} hasHistory={editing!=="new"&&partyHasHistory(editing,extras,entries)} lockedUntil={props.lockedUntil} onClose={() => setEditing(null)}
         onSave={(p) => { props.onUpdateExtras((x) => ({ ...x, parties: upsert(x.parties, p) })); props.showToast("Cari kaydedildi."); setEditing(null); }}
-        onDelete={(p) => props.confirm({ title: "Cariyi sil", message: p.name + " silinsin mi? Bu cariye ait ödeme hareketleri silinmez.", confirmLabel: "Evet, sil", onConfirm: () => { props.onUpdateExtras((x) => ({ ...x, parties: x.parties.map((y) => (y.id === p.id ? softDelete(y) : y)) })); setEditing(null); } })} />}
-      {bill && <BillDialog bill={bill.bill || null} partyId={bill.partyId} parties={extras.parties.filter((p) => !p.isDeleted)} jobs={props.jobs} today={today} lockedUntil={props.lockedUntil} showToast={props.showToast} onClose={() => setBill(null)}
+        onDelete={(p) => {if(partyHasHistory(p,extras,entries)){props.showToast("Borcu veya geçmiş hareketi bulunan cari silinemez; arşivleyin.");return;} props.confirm({ title: "Cariyi sil", message: p.name + " boş cari kaydı silinsin mi?", confirmLabel: "Evet, sil", onConfirm: () => { props.onUpdateExtras((x) => ({ ...x, parties: x.parties.map((y) => (y.id === p.id&&!partyHasHistory(y,x,entries) ? softDelete(y) : y)) })); setEditing(null); } });}} />}
+      {bill && <BillDialog bill={bill.bill || null} partyId={bill.partyId} parties={extras.parties.filter((p) => (!p.isDeleted&&!p.isArchived)||p.id===bill.bill?.partyId)} jobs={props.jobs} today={today} lockedUntil={props.lockedUntil} showToast={props.showToast} onClose={() => setBill(null)}
         onSave={(b) => { props.onUpdateExtras((x) => ({ ...x, bills: upsert(x.bills, b) })); props.showToast("Alış kaydedildi; cari bakiyesi güncellendi."); setBill(null); }} />}
-      {statement && <PartyStatementSheet party={statement} bills={extras.bills} entries={entries} company={company} today={today} onClose={() => setStatement(null)} onPay={() => { setStatement(null); props.onOpenMoney({ direction: "out", partyId: statement.id }); }} />}
+      {statement && <PartyStatementSheet party={statement} bills={extras.bills} entries={entries} company={company} today={today} onClose={() => setStatement(null)} onPay={() => { if(statement.isDeleted){props.showToast("Ödeme için önce eski cari kaydını geri yükleyin.");return;} setStatement(null); props.onOpenMoney({ direction: "out", partyId: statement.id }); }} />}
     </div>
   );
 }
 
-function PartyDialog({ party, initialKind = "supplier", onClose, onSave, onDelete }: { party: FinanceParty | null; initialKind?: PartyKind; onClose: () => void; onSave: (p: FinanceParty) => void; onDelete: (p: FinanceParty) => void }) {
+function PartyDialog({ party, initialKind = "supplier", hasHistory=false, lockedUntil="", onClose, onSave, onDelete }: { party: FinanceParty | null; initialKind?: PartyKind; hasHistory?:boolean; lockedUntil?:string; onClose: () => void; onSave: (p: FinanceParty) => void; onDelete: (p: FinanceParty) => void }) {
   const [f, setF] = useState<FinanceParty>(() => party || { id: crypto.randomUUID(), name: "", kind: initialKind, openingBalance: 0 });
   const [opening, setOpening] = useState(party ? String(party.openingBalance || "").replace(".", ",") : "");
   const set = (patch: Partial<FinanceParty>) => setF((p) => ({ ...p, ...patch }));
-  const save = () => { if (!f.name.trim()) return; const ob = opening.trim() ? parseAmount(opening) : 0; onSave({ ...f, name: f.name.trim(), openingBalance: Number.isFinite(ob) ? round2(ob) : 0, updatedAt: nowIso() }); };
+  const ob=opening.trim()?parseAmount(opening):0;
+  const valid=f.name.trim()&&Number.isFinite(ob)&&(!lockedUntil||ob===(party?.openingBalance||0));
+  const save = () => { if (!valid) return; onSave({...f,name:f.name.trim(),openingBalance:round2(ob),isDeleted:false,updatedAt:nowIso()}); };
   return (
     <Sheet onClose={onClose} title={party ? "Cariyi düzenle" : initialKind === "other" ? "Yeni personel carisi" : "Yeni cari"} subtitle={initialKind === "other" ? "Çalışanın maaş ve avanslarını ayrı cari hesabında takip edin." : "Tedarikçi, usta veya ödeme yaptığınız diğer kişi/firmalar."}
-      footer={<div className="fx-foot-row">{party ? <button type="button" className="fx-btn is-ghost is-danger" onClick={() => onDelete(party)}><Trash2 className="w-4 h-4" /> Sil</button> : <button type="button" className="fx-btn is-ghost" onClick={onClose}>Vazgeç</button>}<button type="button" className="fx-btn is-primary" disabled={!f.name.trim()} onClick={save}>Kaydet</button></div>}>
+      footer={<div className="fx-foot-row">{party && !hasHistory && !party.isDeleted ? <button type="button" className="fx-btn is-ghost is-danger" onClick={() => onDelete(party)}><Trash2 className="w-4 h-4" /> Sil</button> : <button type="button" className="fx-btn is-ghost" onClick={onClose}>Vazgeç</button>}<button type="button" className="fx-btn is-primary" disabled={!valid} onClick={save}>Kaydet</button></div>}>
       <div className="fx-stack">
         <Field label="Ad / unvan"><input className="fx-input" autoFocus value={f.name} maxLength={120} onChange={(e) => set({ name: e.target.value })} placeholder={initialKind === "other" ? "Çalışanın adı soyadı" : "Örn. Alüminyum Tedarik Ltd."} /></Field>
         {initialKind !== "other" && <Field label="Türü"><div className="fx-chips is-select">{(Object.keys(PARTY_KIND_LABELS) as PartyKind[]).map((k) => <button key={k} type="button" className={f.kind === k ? "is-active" : ""} onClick={() => set({ kind: k })}>{PARTY_KIND_LABELS[k]}</button>)}</div></Field>}
@@ -119,7 +122,11 @@ function PartyDialog({ party, initialKind = "supplier", onClose, onSave, onDelet
           <Field label="Vergi / TC no"><input className="fx-input" inputMode="numeric" value={f.taxNo || ""} maxLength={11} onChange={(e) => set({ taxNo: e.target.value.replace(/\D/g, "") })} /></Field>
         </div>
         <Field label="IBAN (isteğe bağlı)"><input className="fx-input" value={f.iban || ""} maxLength={34} onChange={(e) => set({ iban: e.target.value.toUpperCase().replace(/\s+/g, "") })} placeholder="TR.." /></Field>
-        <Field label="Açılış bakiyesi (bugüne kadarki borcunuz)" hint="Programı kullanmaya başlamadan önce bu cariye olan borcunuz. Alacaklıysanız eksi yazın."><input className="fx-input" inputMode="decimal" value={opening} onChange={(e) => setOpening(e.target.value)} placeholder="0" /></Field>
+        <Field label="Açılış bakiyesi (bugüne kadarki borcunuz)" hint="Programı kullanmaya başlamadan önce bu cariye olan borcunuz. Alacaklıysanız eksi yazın."><input className="fx-input" inputMode="decimal" value={opening} readOnly={!!lockedUntil} aria-invalid={!Number.isFinite(ob)} onChange={(e) => setOpening(e.target.value)} placeholder="0" /></Field>
+        {!Number.isFinite(ob)&&<p className="ml-field-error">Geçerli tutar girin (örn. 1.250,50).</p>}
+        {lockedUntil&&<p className="fx-hint is-warn">Dönem kilidi nedeniyle açılış bakiyesi değiştirilemez.</p>}
+        {hasHistory&&<p className="fx-hint">Geçmişi olan cari silinemez; arşivlendiğinde borç ve ödeme geçmişi korunur.</p>}
+        {party&&<label className="fx-check"><input type="checkbox" checked={!!f.isArchived} onChange={e=>set({isArchived:e.target.checked})}/> Arşivle (yeni alışlara kapat)</label>}
         <Field label="Not"><input className="fx-input" value={f.note || ""} maxLength={300} onChange={(e) => set({ note: e.target.value })} /></Field>
       </div>
     </Sheet>
@@ -190,7 +197,7 @@ export function PayrollPane(props: AdvancedProps) {
         </li>)}
       </ul> : <Empty icon={Users} title="Maaş kaydı yok" text="Personel carisi açıp aylık maaş borcunu ekleyebilirsiniz."/>}
     </section>
-    {newStaff && <PartyDialog party={null} initialKind="other" onClose={() => setNewStaff(false)} onSave={p => {props.onUpdateExtras(x=>({...x,parties:upsert(x.parties,{...p,kind:"other"})}));setNewStaff(false);props.showToast("Personel carisi kaydedildi.");}} onDelete={()=>{}}/>}
+    {newStaff && <PartyDialog party={null} initialKind="other" lockedUntil={props.lockedUntil} onClose={() => setNewStaff(false)} onSave={p => {props.onUpdateExtras(x=>({...x,parties:upsert(x.parties,{...p,kind:"other"})}));setNewStaff(false);props.showToast("Personel carisi kaydedildi.");}} onDelete={()=>{}}/>}
     {bill && <BillDialog bill={bill === "new" ? null : bill} initialCategory="Maaş" parties={staff.some(p=>p.id===(bill !== "new" && bill.partyId)) || bill==="new" ? staff : [...staff,...extras.parties.filter(p=>p.id===bill.partyId)]} jobs={[]} today={today} lockedUntil={props.lockedUntil} showToast={props.showToast} onClose={()=>setBill(null)} onSave={b=>{props.onUpdateExtras(x=>({...x,bills:upsert(x.bills,{...b,category:"Maaş"})}));setBill(null);props.showToast("Maaş borcu kaydedildi.");}}/>}
   </div>;
 }
@@ -280,7 +287,7 @@ function ChequeActionDialog(props: AdvancedProps & { cheque: FinanceCheque; type
   const [accountId, setAccountId] = useState(targets.find((a) => a.type === "bank")?.id || targets[0]?.id || props.defaultAccountId);
   const parties = extras.parties.filter((p) => !p.isDeleted && !p.isArchived);
   const [partyId, setPartyId] = useState(cheque.partyId || parties[0]?.id || "");
-  const [date, setDate] = useState(cheque.dueDate > today ? today : cheque.dueDate);
+  const [date, setDate] = useState(today);
   const label = (cheque.kind === "senet" ? "Senet" : "Çek") + (cheque.serialNo ? " No " + cheque.serialNo : "");
   const titles = { collect: "Çeki tahsil et", endorse: "Çeki ciro et", bounce: "Karşılıksız / protestolu", pay: "Verilen çek ödendi" };
   const subtitles = { collect: "Para seçtiğiniz hesaba geçer (kâr değişmez).", endorse: "Çek tedarikçiye verilir; tedarikçi borcunuzdan düşer.", bounce: "Çek portföyden çıkar ve müşterinin borcu geri gelir.", pay: "Bankadan çıkış olarak kasaya yansır ve kâr-zararda gider olur." };
@@ -289,6 +296,7 @@ function ChequeActionDialog(props: AdvancedProps & { cheque: FinanceCheque; type
     if (!date || isLocked(date, props.lockedUntil)) { props.showToast("Bu tarih kapanmış döneme ait. Ayarlar'dan dönem kilidini açın."); return; }
     const stamp = nowIso();
     if (type === "collect") {
+      if(!targets.some(a=>a.id===accountId) || date<(cheque.issueDate||"")) {props.showToast("Geçerli tahsilat hesabı ve çekin alınışından sonraki tarih seçin.");return;}
       const transferId = crypto.randomUUID();
       props.onUpdateExtras((p) => ({ ...p, transfers: [...p.transfers, { id: transferId, fromAccountId: props.chequeAccountId, toAccountId: accountId, amount: cheque.amount, date, description: label + " tahsil edildi", updatedAt: stamp }], cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "collected", settleEntryId: transferId, updatedAt: stamp } : c)) }));
       return done(label + " tahsil edildi; " + tl(cheque.amount) + " " + (accounts.find((a) => a.id === accountId)?.name || "hesaba") + " geçti.");
@@ -303,14 +311,14 @@ function ChequeActionDialog(props: AdvancedProps & { cheque: FinanceCheque; type
     if (type === "bounce") {
       const original = props.entries.find(e=>e.id===cheque.entryId);
       const entryId = crypto.randomUUID();
-      if (props.onSaveEntry({ id: entryId, kind: "refund", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, chequeId: cheque.id, customerId: cheque.customerId, customerName: cheque.customerName, quoteId: cheque.quoteId, quoteCode: cheque.quoteCode, installmentId: original?.installmentId || "", category: "Karşılıksız çek/senet", description: label + " karşılıksız çıktı", updatedAt: stamp }) === false) return;
+      if (props.onSaveEntry({ id: entryId, kind: "refund", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, chequeId: cheque.id, customerId: cheque.customerId, customerName: cheque.customerName, quoteId: cheque.quoteId, quoteCode: cheque.quoteCode, installmentId: original?.installmentId || extras.installments.find(i=>!!original?.id && i.paidEntryId===original.id)?.id || "", category: "Karşılıksız çek/senet", description: label + " karşılıksız çıktı", updatedAt: stamp }) === false) return;
       props.onUpdateExtras((p) => ({ ...p, cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "bounced", settleEntryId: entryId, updatedAt: stamp } : c)) }));
       return done(label + " karşılıksız olarak işlendi; müşterinin borcu geri geldi.");
     }
-    const entry = props.entries.find((e) => e.id === cheque.entryId);
-    if (!entry || isLocked(entry.date,props.lockedUntil)) { props.showToast("Çekin ilk kayıt tarihi kapanmış döneme ait veya hareket bulunamadı; ödeme işaretlenmedi."); return; }
-    if (props.onSaveEntry({ ...entry, isClosed: true, dueDate: entry.dueDate || cheque.dueDate, accountId, date, updatedAt: stamp }) === false) return;
-    props.onUpdateExtras((p) => ({ ...p, cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "paid", updatedAt: stamp } : c)) }));
+    const entry = props.entries.find(e=>e.id===cheque.entryId);
+    const settlement=entry&&buildOutgoingChequeSettlement(cheque,entry,date,accountId,stamp);
+    if (!settlement || !targets.some(a=>a.id===accountId)) { props.showToast("Geçerli çek, ödeme tarihi ve hesap seçin."); return; }
+    if (props.onSaveEntry(settlement.entry,{cheque:settlement.cheque}) === false) return;
     done(label + " ödendi olarak işaretlendi.");
   };
   return (

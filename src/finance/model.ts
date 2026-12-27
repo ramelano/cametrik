@@ -44,7 +44,7 @@ export type FinanceCheque = { id: string; kind: "cek" | "senet"; direction: "in"
 export type FinanceCashCount = { id: string; date: string; accountId: string; expected: number; counted: number; difference: number; breakdown?: Record<string, number>; note?: string; adjustmentEntryId?: string; isDeleted?: boolean; deletedAt?: string | null; updatedAt?: string };
 export type FinanceExtras = { accounts: FinanceAccount[]; transfers: FinanceTransfer[]; installments: FinanceInstallment[]; recurring: FinanceRecurring[]; parties: FinanceParty[]; bills: FinanceBill[]; cheques: FinanceCheque[]; cashCounts: FinanceCashCount[] };
 export type CustomerLike = { id: string; name: string };
-export type JobLike = { id: string; orderCode: string; customerName: string; total: number; saleExVat?: number; date?: string; projectTitle?: string };
+export type JobLike = { id: string; orderCode: string; customerName: string; total: number; saleExVat?: number; vatRate?: number | null; date?: string; projectTitle?: string };
 
 export const EMPTY_EXTRAS: FinanceExtras = { accounts: [], transfers: [], installments: [], recurring: [], parties: [], bills: [], cheques: [], cashCounts: [] };
 /** Eski yedek/yerel kayıtlarda olmayan dizileri tamamlar. */
@@ -148,6 +148,24 @@ function jobMatcher(jobs: JobLike[]) {
   return (entry: Pick<FinanceEntry, "quoteId" | "quoteCode">) => (entry.quoteId && byId.get(String(entry.quoteId))) || (entry.quoteCode ? byCode.get(lower(entry.quoteCode)) : undefined);
 }
 
+/** Inactive job schedules are not collectible. Preserve historical ledger entries. */
+export function collectibleInstallments(installments: FinanceInstallment[], jobs: JobLike[]) {
+  const match = jobMatcher(jobs);
+  return installments.filter(inst => inst.direction !== "in" || (!inst.quoteId && !inst.quoteCode) || Boolean(match(inst)));
+}
+export function cancelJobInstallments(installments: FinanceInstallment[], job: Pick<JobLike, "id" | "orderCode">, stamp: string) {
+  return installments.map(inst => {
+    const linked = inst.quoteId === job.id || Boolean(inst.quoteCode && lower(inst.quoteCode) === lower(job.orderCode));
+    return linked && inst.direction === "in" && !inst.isDeleted && inst.status === "open" ? {...inst,status:"cancelled" as const,updatedAt:stamp} : inst;
+  });
+}
+/** The historical quote rate is only a suggested receipt rate and remains editable. */
+export function suggestedReceiptVatRate(job: JobLike | undefined, enabled: boolean, fallback: number): number | null {
+  if (!enabled) return null;
+  if (job?.vatRate === null) return null;
+  return job?.vatRate !== undefined && Number.isFinite(job.vatRate) && job.vatRate >= 0 && job.vatRate <= 100 ? job.vatRate : Number.isFinite(fallback) && fallback >= 0 && fallback <= 100 ? fallback : null;
+}
+
 export type JobStatus = { job: JobLike; customerKey: string; total: number; collected: number; remaining: number; done: boolean; saleExVat: number; cost: number; recordedMargin: number; recordedCostCount: number; unknownGlassCostCount: number; directPayments: FinanceEntry[]; lastPaymentDate: string };
 /** Issued supplier order cost (accrual) and IDs of its settlement entries.
  * Its cash payments settle the cost, not create a second cost. */
@@ -173,6 +191,8 @@ export function computeReceivables(jobs: JobLike[], entries: FinanceEntry[], cus
     for (const id of glass.paymentEntryIds) accruedPayments.add(id);
   }
   const pool = new Map<string, number>();
+  // Explicit links to inactive jobs remain reserved credits/debits, never FIFO allocations.
+  const orphanPool = new Map<string, number>();
   const names = new Map<string, string>();
   jobs.forEach((job) => names.set(lower(job.customerName), job.customerName));
   for (const entry of entries) {
@@ -197,7 +217,8 @@ export function computeReceivables(jobs: JobLike[], entries: FinanceEntry[], cus
     const key = customerKeyOf(entry, customersById);
     if (!key) continue;
     if (!names.has(key)) names.set(key, displayCustomerName(entry, customersById));
-    pool.set(key, (pool.get(key) || 0) + signedAmount(entry));
+    const destination = entry.quoteId || entry.quoteCode ? orphanPool : pool;
+    destination.set(key, (destination.get(key) || 0) + signedAmount(entry));
   }
   // Fazla doğrudan ödemeyi müşterinin havuzuna aktar, sonra FIFO dağıt.
   const byCustomer = new Map<string, JobStatus[]>();
@@ -228,11 +249,12 @@ export function computeReceivables(jobs: JobLike[], entries: FinanceEntry[], cus
     s.recordedMargin = round2(s.saleExVat - s.cost);
   }
   const balances = new Map<string, CustomerBalance>();
-  const keys = new Set<string>([...byCustomer.keys(), ...pool.keys()]);
+  const keys = new Set<string>([...byCustomer.keys(), ...pool.keys(), ...orphanPool.keys()]);
   for (const key of keys) {
     const list = byCustomer.get(key) || [];
-    const advance = round2(Math.max(0, pool.get(key) || 0));
-    const debt = round2(Math.min(0, pool.get(key) || 0));
+    const orphan = orphanPool.get(key) || 0;
+    const advance = round2(Math.max(0, pool.get(key) || 0) + Math.max(0, orphan));
+    const debt = round2(Math.min(0, pool.get(key) || 0) + Math.min(0, orphan));
     balances.set(key, {
       key, name: names.get(key) || key,
       work: round2(list.reduce((t, s) => t + s.total, 0)),
@@ -247,13 +269,53 @@ export function computeReceivables(jobs: JobLike[], entries: FinanceEntry[], cus
     open: jobsList.filter((s) => !s.done).sort((x, y) => y.remaining - x.remaining),
     done: jobsList.filter((s) => s.done),
     balances,
-    totalRemaining: round2(jobsList.reduce((t, s) => t + s.remaining, 0)),
+    totalRemaining: round2([...balances.values()].reduce((t, b) => t + b.remaining, 0)),
+    totalJobRemaining: round2(jobsList.reduce((t, s) => t + s.remaining, 0)),
     totalAdvance: round2([...balances.values()].reduce((t, b) => t + b.advance, 0)),
   };
 }
 
+/** Realized outgoing cheque settlement is a new dated row; the original pending
+ * issuance remains in storage/backup but not in current ledger totals. */
+export function chequeSettlementId(chequeId: string) { return stableUuid("cheque-settlement:"+chequeId); }
+export function effectiveFinanceEntries(entries: FinanceEntry[], cheques: FinanceCheque[]): FinanceEntry[] {
+  const replaced = new Set<string>();
+  for (const c of cheques) {
+    if (c.isDeleted || c.direction!=="out" || !c.entryId) continue;
+    // Deterministic settlement ID also covers sync arriving before cheque status.
+    const settlement = entries.find(e=>e.id===(c.settleEntryId||chequeSettlementId(c.id)) && e.id!==c.entryId && e.chequeId===c.id && isRealized(e) && e.kind==="expense");
+    if (settlement) replaced.add(c.entryId);
+  }
+  return entries.filter(e=>!replaced.has(e.id));
+}
+export function buildOutgoingChequeSettlement(cheque:FinanceCheque, original:FinanceEntry, date:string, accountId:string, stamp:string) {
+  if (cheque.direction!=="out" || cheque.status!=="portfolio" || cheque.isDeleted || cheque.entryId!==original.id || original.chequeId!==cheque.id ||
+      original.kind!=="expense" || isRealized(original) || !(cheque.amount>0) || original.amount!==cheque.amount || !accountId ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(date) || date<(cheque.issueDate||original.date)) return null;
+  const entry:FinanceEntry={...original,id:chequeSettlementId(cheque.id),date,accountId,isClosed:true,dueDate:"",updatedAt:stamp};
+  const paid:FinanceCheque={...cheque,status:"paid",settleEntryId:entry.id,updatedAt:stamp};
+  return {entry,cheque:paid};
+}
+export function chequeEntryFieldsChanged(previous:FinanceEntry, next:FinanceEntry) {
+  const keys: Array<keyof FinanceEntry> = ["amount","kind","paymentMethod","accountId","date","dueDate","isClosed","customerId","customerName","quoteId","quoteCode","partyId","installmentId","vatRate","chequeId"];
+  return keys.some(k=>(previous[k]??"")!==(next[k]??""));
+}
+
 // ------------------------------ Kasa & banka ------------------------------
-export function activeAccounts(extras: FinanceExtras) { return extras.accounts.filter((a) => !a.isDeleted).sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "tr")); }
+/** Never discard a master record whose balance or history still depends on it. */
+export function accountHasHistory(account: FinanceAccount, extras: FinanceExtras, entries: FinanceEntry[], fallbackId = "") {
+  return !!(Number(account.openingBalance) || entries.some(e=>e.accountId===account.id || (!e.accountId && account.id===fallbackId)) ||
+    extras.transfers.some(t=>t.fromAccountId===account.id || t.toAccountId===account.id) ||
+    extras.recurring.some(r=>r.accountId===account.id) || extras.cashCounts.some(c=>c.accountId===account.id));
+}
+export function partyHasHistory(party: FinanceParty, extras: FinanceExtras, entries: FinanceEntry[]) {
+  return !!(Number(party.openingBalance) || entries.some(e=>e.partyId===party.id) ||
+    extras.bills.some(b=>b.partyId===party.id) || extras.cheques.some(c=>c.partyId===party.id || c.endorsedPartyId===party.id));
+}
+/** Formerly deleted accounts with referenced history are retained read-only/archived for totals. */
+export function activeAccounts(extras: FinanceExtras, entries: FinanceEntry[] = []) {
+  return extras.accounts.filter(a=>!a.isDeleted || accountHasHistory(a,extras,entries)).map(a=>a.isDeleted?{...a,isArchived:true}:a).sort((a,b)=>a.sortOrder-b.sortOrder || a.name.localeCompare(b.name,"tr"));
+}
 export function resolveAccountId(entry: Pick<FinanceEntry, "accountId">, accounts: FinanceAccount[], fallbackId: string) {
   const id = entry.accountId && accounts.some((a) => a.id === entry.accountId) ? entry.accountId : "";
   return id || fallbackId;
@@ -269,8 +331,11 @@ export function accountBalances(accounts: FinanceAccount[], entries: FinanceEntr
   for (const t of transfers) {
     if (t.isDeleted) continue;
     const amt = Number(t.amount) || 0;
-    if (map.has(t.fromAccountId)) map.set(t.fromAccountId, map.get(t.fromAccountId)! - amt);
-    if (map.has(t.toAccountId)) map.set(t.toAccountId, map.get(t.toAccountId)! + amt);
+    // A transfer always has two balanced legs even if an old imported endpoint is missing.
+    const from = map.has(t.fromAccountId) ? t.fromAccountId : fallbackId;
+    const to = map.has(t.toAccountId) ? t.toAccountId : fallbackId;
+    if (map.has(from)) map.set(from, map.get(from)! - amt); else unassigned -= amt;
+    if (map.has(to)) map.set(to, map.get(to)! + amt); else unassigned += amt;
   }
   const rows = accounts.map((a) => ({ account: a, balance: round2(map.get(a.id) || 0) }));
   return { rows, unassigned: round2(unassigned), total: round2(rows.reduce((t, r) => t + r.balance, 0) + unassigned) };
@@ -304,23 +369,30 @@ export function expenseByCategory(entries: FinanceEntry[], from = "", to = "9999
   return [...map.entries()].map(([category, amount]) => ({ category, amount: round2(amount) })).sort((a, b) => b.amount - a.amount);
 }
 /** Nakit akışı: geçmiş aylar gerçekleşen, gelecek aylar açık vade/taksitlerden beklenen. */
-export function cashFlow(entries: FinanceEntry[], installments: FinanceInstallment[], today: string, pastMonths = 6, futureMonths = 3) {
+export function cashFlow(entries: FinanceEntry[], installments: FinanceInstallment[], today: string, pastMonths = 6, futureMonths = 3,
+  more: {cheques?:FinanceCheque[];bills?:FinanceBill[];parties?:FinanceParty[];transfers?:FinanceTransfer[]} = {}) {
   const current = monthOf(today);
-  const past = monthlySeries(entries, current, pastMonths).map((m) => ({ ...m, expectedIn: 0, expectedOut: 0, projected: false }));
+  const effective = effectiveFinanceEntries(entries,more.cheques||[]);
+  const inCheques = (more.cheques||[]).filter(c=>!c.isDeleted&&c.direction==="in");
+  const portfolioIds = new Set(inCheques.map(c=>c.id));
+  // Incoming cheque issuance, endorsement and bounce move a portfolio asset, not cash.
+  const actual = effective.filter(e=>isRealized(e) && !portfolioIds.has(e.chequeId||""));
+  for (const c of inCheques) if (c.status==="collected") {
+    const t=(more.transfers||[]).find(t=>!t.isDeleted&&t.id===c.settleEntryId);
+    if(t) actual.push({id:t.id,kind:"income",amount:t.amount,date:t.date});
+  }
+  const past = monthlySeries(actual, current, pastMonths).map((m) => ({ ...m, expectedIn: 0, expectedOut: 0, projected: false }));
   const future = [] as Array<{ month: string; inflow: number; outflow: number; net: number; profit: number; expectedIn: number; expectedOut: number; projected: boolean }>;
+  const open = dueItems(installments,effective,today,[],more);
   for (let i = 0; i <= futureMonths; i += 1) {
     const month = addMonths(current + "-01", i).slice(0, 7);
     let expectedIn = 0; let expectedOut = 0;
-    for (const inst of installments) {
-      if (monthOf(inst.dueDate) !== month) continue;
-      const remaining = installmentRemaining(inst, entries);
-      if (inst.direction === "in") expectedIn += remaining; else expectedOut += remaining;
+    for (const due of open) {
+      const bucket=due.date<today?current:monthOf(due.date);
+      if(bucket!==month) continue;
+      if(due.direction==="in") expectedIn+=due.amount; else expectedOut+=due.amount;
     }
-    for (const e of entries) {
-      if (isRealized(e) || monthOf(e.dueDate || "") !== month) continue;
-      if (isIncomingKind(String(e.kind))) expectedIn += e.amount; else expectedOut += e.amount;
-    }
-    if (i === 0) { const p = past[past.length - 1]; p.expectedIn = round2(expectedIn); p.expectedOut = round2(expectedOut); }
+    if (i === 0) { const p = past[past.length - 1]; if (p) {p.expectedIn = round2(expectedIn); p.expectedOut = round2(expectedOut);} }
     else future.push({ month, inflow: 0, outflow: 0, net: round2(expectedIn - expectedOut), profit: 0, expectedIn: round2(expectedIn), expectedOut: round2(expectedOut), projected: true });
   }
   return [...past, ...future];
@@ -390,9 +462,10 @@ export function reconcileInstallmentPayments(installments: FinanceInstallment[],
     if (!affected.has(inst.id) || inst.isDeleted || inst.status === "cancelled") return inst;
     const remaining = installmentRemaining(inst, entries);
     const status: FinanceInstallment["status"] = remaining > 0 ? "open" : "paid";
-    const paidEntryId = status === "paid"
-      ? entries.filter(e=>e.installmentId===inst.id || (!e.installmentId && e.id===inst.paidEntryId)).find(e=>(inst.direction==="in"?1:-1)*signedAmount(e)>0)?.id || ""
-      : "";
+    const legacy = entries.find(e=>!!inst.paidEntryId && e.id===inst.paidEntryId && !e.installmentId);
+    const paidEntryId = legacy?.id || (status === "paid"
+      ? entries.find(e=>e.installmentId===inst.id && (inst.direction==="in"?1:-1)*signedAmount(e)>0)?.id || ""
+      : "");
     return inst.status === status && (inst.paidEntryId || "") === paidEntryId ? inst : {...inst,status,paidEntryId,updatedAt:stamp};
   });
 }
@@ -400,6 +473,7 @@ export function reconcileInstallmentPayments(installments: FinanceInstallment[],
 // ------------------------------ Vadeler ------------------------------
 export type DueItem = { id: string; source: "installment" | "entry" | "cheque" | "bill"; date: string; amount: number; direction: "in" | "out"; title: string; detail: string; overdue: boolean; installment?: FinanceInstallment; entry?: FinanceEntry; cheque?: FinanceCheque; bill?: FinanceBill };
 export function dueItems(installments: FinanceInstallment[], entries: FinanceEntry[], today: string, customers: CustomerLike[] = [], more: { cheques?: FinanceCheque[]; bills?: FinanceBill[]; parties?: FinanceParty[] } = {}) {
+  entries=effectiveFinanceEntries(entries,more.cheques||[]);
   const customersById = new Map(customers.map((c) => [String(c.id), c]));
   const items: DueItem[] = [];
   for (const inst of installments) {
@@ -409,12 +483,12 @@ export function dueItems(installments: FinanceInstallment[], entries: FinanceEnt
   }
   for (const e of entries) {
     if (isRealized(e)) continue;
-    if (e.chequeId && (more.cheques || []).some((c) => c.id === e.chequeId && !c.isDeleted)) continue; // çek satırı ayrıca listelenir
+    if (e.chequeId && (more.cheques || []).some((c) => c.id === e.chequeId && !c.isDeleted && c.status==="portfolio")) continue; // çek satırı ayrıca listelenir
     items.push({ id: e.id, source: "entry", date: e.dueDate || "", amount: round2(e.amount), direction: isIncomingKind(String(e.kind)) ? "in" : "out", title: displayCustomerName(e, customersById) || e.description || "Vadeli hareket", detail: [e.quoteCode, e.description].filter(Boolean).join(" • "), overdue: (e.dueDate || "") < today, entry: e });
   }
   const partyName = (id?: string) => (more.parties || []).find((p) => p.id === id)?.name || "";
   for (const c of more.cheques || []) {
-    if (c.isDeleted || c.status !== "portfolio") continue;
+    if (c.isDeleted || c.status !== "portfolio" || (c.direction==="out"&&entries.some(e=>e.id===chequeSettlementId(c.id)&&isRealized(e)))) continue;
     const label = (c.kind === "senet" ? "Senet" : "Çek") + (c.serialNo ? " No " + c.serialNo : "");
     items.push({ id: "chq-" + c.id, source: "cheque", date: c.dueDate, amount: round2(c.amount), direction: c.direction, title: c.direction === "in" ? (c.customerName || c.drawerName || "Alınan " + label) : (partyName(c.partyId) || "Verilen " + label), detail: [label, c.bankName, c.quoteCode].filter(Boolean).join(" • "), overdue: c.dueDate < today, cheque: c });
   }
@@ -547,7 +621,14 @@ export type PartyBalance = { party: FinanceParty; billed: number; paid: number; 
 /** Bakiye = açılış + alışlar − ödemeler (+ tedarikçiden gelen iade). Pozitif: biz borçluyuz. Vadeli ödemeler (verilen çek) de ödemeden sayılır. */
 export function partyBalances(parties: FinanceParty[], bills: FinanceBill[], entries: FinanceEntry[]): PartyBalance[] {
   const map = new Map<string, PartyBalance>();
-  for (const p of parties) if (!p.isDeleted) map.set(p.id, { party: p, billed: 0, paid: 0, balance: round2(Number(p.openingBalance) || 0), lastDate: "", openBills: 0 });
+  const addParty = (p:FinanceParty)=>map.set(p.id,{party:p,billed:0,paid:0,balance:round2(Number(p.openingBalance)||0),lastDate:"",openBills:0});
+  for (const p of parties) if (!p.isDeleted || Number(p.openingBalance) || bills.some(b=>!b.isDeleted&&b.partyId===p.id) || entries.some(e=>e.partyId===p.id)) addParty(p.isDeleted?{...p,isArchived:true}:p);
+  // A missing master must not make its surviving liability disappear from reports.
+  const known = new Set(map.keys());
+  for (const id of [...bills.filter(b=>!b.isDeleted).map(b=>b.partyId), ...entries.map(e=>e.partyId||"")]) if (id&&!known.has(id)) {
+    const name=entries.find(e=>e.partyId===id&&e.customerName)?.customerName||"Eski cari (kayıt bulunamadı)";
+    addParty({id,name,kind:"other",openingBalance:0,isArchived:true,isDeleted:true}); known.add(id);
+  }
   for (const b of bills) {
     if (b.isDeleted) continue; const row = map.get(b.partyId); if (!row) continue;
     row.billed += Number(b.amount) || 0; if (b.date > row.lastDate) row.lastDate = b.date;

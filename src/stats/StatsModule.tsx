@@ -93,14 +93,15 @@ export function StatsModule({ quotes, entries, glassOrders, glassPrices, glassPa
         <article className="ws-kpi lg-glass lg-refract"><span>Onaylı satış (KDV hariç)</span><b>{formatMoney(stats.revenue)}</b></article>
         <article className="ws-kpi lg-glass lg-refract"><span>Kayıtlı para girişleri</span><b>{formatMoney(stats.collected)}</b></article>
         <article className="ws-kpi lg-glass lg-refract"><span>Cam maliyeti (KDV hariç)</span><b>{formatMoney(stats.glassCost)}</b></article>
-        <article className="ws-kpi lg-glass lg-refract"><span>Kayıtlı maliyet sonrası fark</span><b>{stats.hasRecordedCosts && !stats.missingGlassCostCount ? formatMoney(stats.recordedMargin) : "—"}</b></article>
+        <article className="ws-kpi lg-glass lg-refract"><span>Kayıtlı maliyet sonrası fark</span><b>{stats.hasRecordedCosts && !stats.missingGlassCostCount && !stats.unknownIssueDateCount ? formatMoney(stats.recordedMargin) : "—"}</b></article>
       </div>
 
       <article className="ws-card lg-glass lg-refract">
         <h2>Aylık satış ve para girişleri</h2>
         {stats.missingGlassCostCount > 0 && <p className="ws-note" role="status">{stats.missingGlassCostCount} verilmiş cam siparişinin kayıtlı alış fiyatı doğrulanamadı. Cam maliyeti eksik, maliyet sonrası fark gösterilmez. Siparişin gerçek alış fiyatını kontrol edin.</p>}
+        {stats.unknownIssueDateCount > 0 && <p className="ws-note" role="status">{stats.unknownIssueDateCount} eski siparişin verilme tarihi bilinmiyor; dönem maliyeti eksik ve maliyet sonrası fark gösterilmez. Tümü döneminde maliyetler dahil edilir.</p>}
         <p className="ws-note">Satışlar teklif tarihine ve kayıtlı KDV oranına göre KDV hariçtir. Para girişleri brüt gerçekleşen tahsilat ve artı düzeltmelerdir; satış ile aynı döneme denk gelmeyebilir.</p>
-        <p className="ws-note">Satışların KDV dahil toplamı {formatMoney(stats.grossRevenue)}; diğer kayıtlı giderler {formatMoney(stats.expenses)}. Maliyet kaydı yoksa veya cam maliyeti bilinmiyorsa fark gösterilmez. Fark, satıştan kayıt tarihi dönem içindeki verilmiş cam siparişlerinin KDV hariç maliyeti ve gerçekleşen diğer giderleri düşer. Bilinmeyen gider KDV’si düşülmez; açık diğer borçları, kaydedilmemiş maliyetleri ve vergi yükünü içermez. Net kâr değildir. İade ve tahsilatlar onaylı teklifin satış tutarını değiştirmez.</p>
+        <p className="ws-note">Satışların KDV dahil toplamı {formatMoney(stats.grossRevenue)}; diğer kayıtlı giderler {formatMoney(stats.expenses)}. Maliyet kaydı yoksa veya cam maliyeti bilinmiyorsa fark gösterilmez. Fark, satıştan gerçek sipariş verme tarihi dönem içindeki cam siparişlerinin KDV hariç maliyeti ve gerçekleşen diğer giderleri düşer. Bilinmeyen gider KDV’si düşülmez; açık diğer borçları, kaydedilmemiş maliyetleri ve vergi yükünü içermez. Net kâr değildir. İade ve tahsilatlar onaylı teklifin satış tutarını değiştirmez.</p>
         <div className="ws-legend"><span className="is-rev">KDV hariç satış</span><span className="is-col">Para girişleri</span></div>
         <MonthChart rows={stats.monthly} formatMoney={formatMoney} />
       </article></>}
@@ -124,11 +125,13 @@ export function StatsModule({ quotes, entries, glassOrders, glassPrices, glassPa
       {report === "glass" && <article className="ws-card lg-glass lg-refract">
         <h2>Cam Tüketimi & Tedarikçi Özeti</h2>
         {stats.missingGlassCostCount > 0 && <p className="ws-note" role="status">{stats.missingGlassCostCount} siparişin kayıtlı maliyeti belirsiz; tutarlar tam değildir.</p>}
+        {stats.unknownIssueDateCount > 0 && <p className="ws-note" role="status">{stats.unknownIssueDateCount} eski siparişin verilme tarihi bilinmiyor; dönem sipariş tutarına dahil edilmedi.</p>}
+        {stats.unknownGlassDebtCount > 0 && <p className="ws-note" role="status">{stats.unknownGlassDebtCount} güncel siparişin borcu doğrulanamadı.</p>}
         <div className="ws-mini">
           <div><span>Sipariş m²</span><b>{stats.glassM2.toLocaleString("tr-TR", { maximumFractionDigits: 2 })}</b></div>
           <div><span>Sipariş bedeli (KDV dahil)</span><b>{formatMoney(stats.glassPayable)}</b></div>
-          <div><span>Camcıya ödenen</span><b>{formatMoney(stats.glassPaid)}</b></div>
-          <div><span>Kalan borç</span><b>{formatMoney(stats.glassDebt)}</b></div>
+          <div><span>Dönemde camcıya ödenen</span><b>{formatMoney(stats.glassPaid)}</b></div>
+          <div><span>Güncel toplam camcı borcu</span><b>{formatMoney(stats.glassDebt)}</b></div>
         </div>
         <SpecBars rows={stats.glassSpecs} />
       </article>}
