@@ -12,8 +12,8 @@
 .ml-logo-option:has(input:checked) { outline:2px solid var(--brand); outline-offset:-2px; }
 .ml-logo-option > span:last-child { display:flex; align-items:center; min-height:44px; gap:8px; font-size:13px; font-weight:700; }
 .ml-logo-option input { accent-color:var(--brand); width:18px; height:18px; flex:none; }
-.ml-logo-preview { display:grid; place-items:center; height:128px; overflow:hidden; border-radius:8px; background-color:#fff; background-image:conic-gradient(#d8dbe0 25%,#fff 0 50%,#d8dbe0 0 75%,#fff 0); background-size:16px 16px; }
-.ml-logo-preview img { width:100%; height:100%; object-fit:contain; }
+.ml-logo-preview { display:flex; align-items:center; justify-content:center; height:128px; overflow:hidden; border-radius:8px; background-color:#fff; background-image:conic-gradient(#d8dbe0 25%,#fff 0 50%,#d8dbe0 0 75%,#fff 0); background-size:16px 16px; }
+.ml-logo-preview img { display:block; width:auto; height:auto; min-width:0; min-height:0; max-width:100%; max-height:100%; object-fit:contain; }
 .ml-logo-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:24px; flex-wrap:wrap; }
 .ml-logo-actions button { min-height:44px; padding:8px 16px; border-radius:8px; font-size:14px; font-weight:700; }
 .ml-logo-actions .ml-logo-secondary { background:var(--ds-raised); color:var(--ds-text); border:1px solid var(--ds-line); }
