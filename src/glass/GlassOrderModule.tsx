@@ -635,14 +635,39 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   const exactMeasurements = glassOrderCurrentMeasurementsVerified(order,linkedQuote,workshop.cutAllowanceMm);
   const documentReady = measuresValid && exactMeasurements && approved;
   const [reviewAttempt, setReviewAttempt] = useState(false);
-  const requireReview = (action: () => void) => {
-    if (documentReady) { action(); return; }
-    showToast(measuresValid ? "Önce üretim ölçülerini onaylayın." : "Önce eksik veya hatalı cam ölçülerini düzeltin.");
+  const [priceAttempt,setPriceAttempt] = useState(false);
+  const checkedRows = order.lines.filter(line=>glassLineReviewReady(order,line,issued ? undefined : sourceFingerprint)).length;
+  const firstUnchecked = order.lines.findIndex(line=>!glassLineReviewReady(order,line,issued ? undefined : sourceFingerprint));
+  const priceMissing = order.orderStatus === "draft" ? !!supplierPriceProblem(order,prices) || !(cost.unitPrice>0) : !hasRecordedGlassCost(order,prices);
+  const jumpTo = (target:HTMLElement|null|undefined, focus:HTMLElement|null|undefined=target) => {
+    target?.scrollIntoView({block:"center",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+    focus?.focus({preventScroll:true});
+  };
+  const showMissingMeasure = () => {
     setReviewAttempt(true);
+    if (!order.lines.length) {showToast("En az bir cam satırı ekleyin.");jumpTo(document.getElementById("glass-add-row"));return;}
     const invalid = !measuresValid && Array.from(document.querySelectorAll<HTMLElement>('.glass-line-cards [aria-invalid="true"], .glass-order-table [aria-invalid="true"]')).find(el=>el.getClientRects().length>0);
-    const target = invalid || document.getElementById(exactMeasurements ? "glass-measure-review" : "glass-exact-measures");
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
-    target?.focus({ preventScroll: true });
+    if (invalid) {showToast("Kırmızı işaretlenen cam ölçüsünü düzeltin.");jumpTo(invalid);return;}
+    if (order.quoteId && !sourceFingerprint && !issued) {showToast("Bağlı teklifi kontrol edin.");jumpTo(document.getElementById("glass-linked-quote"));return;}
+    if (!exactMeasurements) {
+      const row = firstUnchecked >= 0 ? document.getElementById("glass-review-row-"+firstUnchecked) : null;
+      const details = row?.querySelector<HTMLDetailsElement>("[data-glass-row-review]");
+      const exactButton = row?.querySelector<HTMLElement>("[data-glass-document-verify]");
+      if (details && !exactButton) details.open=true;
+      showToast(firstUnchecked>=0?"İşaretli camın gerçek ölçüsünü doğrulayın.":"Cam adedi ve bağlı teklifi kontrol edin.");
+      const target = row || document.getElementById("glass-exact-measures");
+      jumpTo(target,exactButton || details?.querySelector<HTMLElement>("summary") || target);return;
+    }
+    showToast("Ölçüleri kontrol ettiğinizi onaylayın.");
+    jumpTo(document.getElementById("glass-measure-review"),document.getElementById("glass-production-confirm"));
+  };
+  const requireReview = (action: () => void, needsPrice=false) => {
+    if (!documentReady) {showMissingMeasure();return;}
+    if (needsPrice && priceMissing) {
+      setPriceAttempt(true);showToast("Gerçek m² fiyatını girin.");
+      jumpTo(document.getElementById(issued?"glass-legacy-price":"glass-unit-price") || document.getElementById("glass-unit-price"));return;
+    }
+    action();
   };
   const patchLine = (id: string, patch: Partial<GlassOrder["lines"][number]>) => onChange({ ...order, lines: order.lines.map((line) => {
     if (line.id !== id) return line;
@@ -704,7 +729,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <label className="text-[11px] text-slate-400">Müşteri adı<input className={inputClass + " mt-1"} value={order.customerName} onChange={(e) => onChange({ ...order, customerName: e.target.value })} /></label>
         <label className="text-[11px] text-slate-400">Müşteri telefon<input className={inputClass + " mt-1"} value={order.customerPhone} inputMode="tel" onChange={(e) => onChange({ ...order, customerPhone: e.target.value })} onBlur={() => onChange({ ...order, customerPhone: persistPhone(order.customerPhone) || order.customerPhone })} /></label>
         <label className="text-[11px] text-slate-400">Bağlı teklif
-          <select className={inputClass + " mt-1"} value={order.quoteId} disabled={issued || commitBusy} onChange={(e) => {
+          <select id="glass-linked-quote" aria-invalid={reviewAttempt && !!order.quoteId && !sourceFingerprint && !issued} className={inputClass + " mt-1"} value={order.quoteId} disabled={issued || commitBusy} onChange={(e) => {
             const quote = quotes.find((row) => String(row.id) === e.target.value) || null;
             if (!quote) {
               onChange({ ...order, quoteId: "", quoteCode: "", lines: order.lines.map(({measureReview: _review,...line})=>line) });
@@ -772,63 +797,66 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         </table>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={issued || commitBusy} onClick={() => onChange({ ...order, lines: [...order.lines, emptyGlassLine({ id: crypto.randomUUID(), glassColor: order.lines[0]?.glassColor, glassFeature: order.lines[0]?.glassFeature })] })} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">+ Satır ekle</button>
+        <button id="glass-add-row" data-invalid={reviewAttempt&&!order.lines.length} type="button" disabled={issued || commitBusy} onClick={() => onChange({ ...order, lines: [...order.lines, emptyGlassLine({ id: crypto.randomUUID(), glassColor: order.lines[0]?.glassColor, glassFeature: order.lines[0]?.glassFeature })] })} className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white">+ Satır ekle</button>
         {linkedQuote && (
           <button type="button" disabled={issued || commitBusy} onClick={() => fillFromQuote(linkedQuote, true)} className="rounded-xl bg-sky-500/20 border border-sky-500/30 px-3 py-2 text-xs font-bold text-sky-200">Ölçüleri Tekliften Doldur</button>
         )}
       </div>
 
-      <section className="ml-measure-review space-y-3" aria-label="Gerçek kesim satırları" id="glass-exact-measures" tabIndex={-1}>
+      <section className="ml-measure-review space-y-3" aria-label="Gerçek kesim satırları" id="glass-exact-measures" tabIndex={-1} data-invalid={reviewAttempt&&!exactMeasurements&&firstUnchecked<0}>
         <strong>{exactMeasurements ? "Gerçek kesim satırları doğrulandı" : UNVERIFIED_GLASS_WARNING}</strong>
-        <p>Genel tahmin, üreticiye ait kesim ölçüsü değildir. Her satırdaki EN, BOY ve ADET değerini gerçek teknik belge veya ölçümden yeniden yazın; mevcut tahmin otomatik onaylanmaz. Bir satırı birden çok ölçüye ayırmak için yeni satır ekleyin ve toplam adedi kontrol edin.</p>
+        <div className="glass-verification-progress" role="status">{checkedRows}/{order.lines.length} satır doğrulandı</div>
+        <details className="glass-detail glass-review-info"><summary>ⓘ Ölçü doğrulama bilgisi</summary><p>Genel tahmin, üreticiye ait kesim ölçüsü değildir. Her satırdaki EN, BOY ve ADET değerini gerçek teknik belge veya ölçümden yeniden yazın; mevcut tahmin otomatik onaylanmaz. Bir satırı birden çok ölçüye ayırmak için yeni satır ekleyin ve toplam adedi kontrol edin.</p></details>
         {order.quoteId && !sourceFingerprint && !issued && <p role="alert">Bağlı teklif bulunamadı. Teklif bağlantısını kontrol edin.</p>}
         {order.lines.map((line,index)=><GlassActualReviewRow key={line.id+":"+JSON.stringify([line.widthMm,line.heightMm,line.quantity,line.glassColor,line.glassFeature,line.note,line.holeNote,line.measureReview,sourceFingerprint])}
-          index={index} line={line} order={order} sourceFingerprint={issued ? undefined : sourceFingerprint} disabled={issued || commitBusy}
+          index={index} line={line} order={order} sourceFingerprint={issued ? undefined : sourceFingerprint} disabled={issued || commitBusy} highlight={reviewAttempt && firstUnchecked===index}
           documentLine={reviewGlassDocumentLine(order,line,linkedQuote,workshop.cutAllowanceMm)}
           onDocumentVerify={verified=>onChange({...order,lines:order.lines.map(row=>row.id===line.id?verified:row)})}
           onVerify={actual=>{const verified=reviewGlassLine(order,line,actual,sourceFingerprint);if(!verified){showToast("Gerçek en, boy, adet ve teknik kaynak açıklaması gerekli.");return;}onChange({...order,lines:order.lines.map(row=>row.id===line.id?verified:row)});}} />)}
         {measuresValid && !exactMeasurements && order.quoteId && sourceFingerprint && order.lines.every(line=>glassLineReviewReady(order,line,sourceFingerprint)) && <p role="alert">Cam adedi bağlı teklifin toplam kanat adediyle eşleşmiyor. Eksik veya fazla satırı düzeltin.</p>}
         {issued && !exactMeasurements && <p>Geçmiş kayıt korunur. Ölçü kaynağı doğrulanmamış eski bir sipariş yeni üretim belgesi olarak gönderilemez.</p>}
+        {exactMeasurements && !approved && <button type="button" className="glass-review-jump" onClick={()=>jumpTo(document.getElementById("glass-measure-review"),document.getElementById("glass-production-confirm"))}>✓ Tüm satırlar hazır · Onaya git</button>}
       </section>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM ADET</div><div className="glass-money font-black text-white">{cost.totalQty}</div></div>
       <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">{exactMeasurements?"FATURA M²":"TAHMİNİ M²"}</div><div className="glass-money font-black text-white">{cost.totalM2.toFixed(2)}</div><small className="text-xs text-slate-400">Ham toplam {rawGlassAreaM2(order.lines).toFixed(2)} m²</small></div>
         <label className="rounded-xl bg-slate-950 p-3 min-w-0 text-[11px] text-slate-500">Birim m² fiyat
-          <input id="glass-unit-price" disabled={issued || commitBusy} min="0" step="any" aria-invalid={reviewAttempt && !(cost.unitPrice>0)} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? (order.orderStatus !== "draft" || supplierPriceProblem(order, prices) ? "" : cost.unitPrice)} onChange={(e) => {e.currentTarget.removeAttribute("aria-invalid"); onChange({ ...order, unitPriceOverride: e.target.value === "" || Number(e.target.value) < 0 ? null : Number(e.target.value) });}} />
+          <input id="glass-unit-price" disabled={issued || commitBusy} min="0" step="any" aria-invalid={priceAttempt && priceMissing} data-valid={priceAttempt&&!priceMissing} aria-describedby={priceAttempt&&priceMissing?"glass-price-error":undefined} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? (order.orderStatus !== "draft" || supplierPriceProblem(order, prices) ? "" : cost.unitPrice)} onChange={(e) => {onChange({ ...order, unitPriceOverride: e.target.value === "" || Number(e.target.value) < 0 ? null : Number(e.target.value) });}} />
+          {priceAttempt&&priceMissing&&<span id="glass-price-error" className="ml-field-error">Gerçek m² fiyatı gerekli.</span>}
         </label>
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">Camcıya ödenecek</div><div className="glass-money font-black text-amber-300">{(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</div></div>
       </div>
 
-      {issued && !(Number(order.unitPriceOverride)>0) && <div className="flex flex-wrap gap-2 items-end"><label className="text-xs">Geçmiş belgeye ait gerçek m² alış fiyatı<input type="number" min="0.01" step="any" className={inputClass} value={legacyPrice} onChange={e=>setLegacyPrice(e.target.value)}/></label><button type="button" className="rounded-xl bg-sky-500 text-slate-950 px-3 py-2 text-xs font-bold" disabled={commitBusy || !(Number(legacyPrice)>0)} onClick={()=>onCorrectLegacyPrice(Number(legacyPrice))}>Geçmiş fiyatı doğrula</button></div>}
+      {issued && !(Number(order.unitPriceOverride)>0) && <div className="flex flex-wrap gap-2 items-end"><label className="text-xs">Geçmiş belgeye ait gerçek m² alış fiyatı<input id="glass-legacy-price" aria-invalid={priceAttempt&&!(Number(legacyPrice)>0)} type="number" min="0.01" step="any" className={inputClass} value={legacyPrice} onChange={e=>setLegacyPrice(e.target.value)}/></label><button type="button" className="rounded-xl bg-sky-500 text-slate-950 px-3 py-2 text-xs font-bold" disabled={commitBusy || !(Number(legacyPrice)>0)} onClick={()=>onCorrectLegacyPrice(Number(legacyPrice))}>Geçmiş fiyatı doğrula</button></div>}
       <div className="flex flex-wrap items-center gap-3">
         <label className="inline-flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={order.vatEnabled} disabled={issued || commitBusy} onChange={(e) => onChange({ ...order, vatEnabled: e.target.checked })} /> Cama KDV ekle (%{order.vatRate})</label>
 
 
         <span className="text-xs text-slate-400">Ödeme: {order.orderStatus === "draft" ? "Henüz borç oluşmadı" : !hasRecordedGlassCost(order, prices) ? "Fiyat doğrulanmalı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]} • {!profit.costKnown ? "Cam sonrası fark hesaplanmadı" : "Cam sonrası fark " + formatTl(profit.margin)} • {profit.vatBasisKnown ? "KDV hariç" : "Satış KDV bilgisi yok"}</span>
       </div>
-      <p className="text-xs text-slate-400">Cam sonrası fark, satıştan yalnızca bu cam siparişinin maliyetini düşer; işin tüm giderlerini ve vergi yükünü kapsamaz. Net kâr değildir.</p>
+      <details className="glass-detail glass-review-info"><summary>ⓘ Cam sonrası fark bilgisi</summary><p className="text-xs text-slate-400">Cam sonrası fark, satıştan yalnızca bu cam siparişinin maliyetini düşer; işin tüm giderlerini ve vergi yükünü kapsamaz. Net kâr değildir.</p></details>
       <section className="glass-workflow" aria-label="Cam siparişini onayla ve gönder">
         <h3 className="text-base font-extrabold">Onay ve gönderim</h3>
         <section id="glass-measure-review" tabIndex={-1} className="ml-measure-review" data-approved={approved} data-invalid={reviewAttempt && !documentReady} aria-label="Üretim öncesi ölçü onayı">
           <strong>{approved ? "✓ Ölçüler bu oturumda onaylandı" : "Üretim öncesi ölçü onayı gerekli"}</strong>
-          <p>Camcıya göndermeden önce en, boy, adet, renk, cam özelliği ve delikleri üretici teknik ölçüleri ile karşılaştırın. Tahmini değerler otomatik olarak doğru kabul edilmez.</p>
-          <label><input type="checkbox" checked={approved} disabled={!exactMeasurements} onChange={e => onApprove(e.target.checked)} /> Yukarıdaki doğrulanmış tüm gerçek kesim satırlarını kontrol ettim, camcıya gönderilmesini onaylıyorum.</label>
-          <p>Satır doğrulamaları kaydedilir; bağlı teklif veya satır değişirse geçersiz olur. Belge gönderme onayı yalnızca bu oturum içindir.</p>
+          {!exactMeasurements && <div className="glass-review-blocked"><p>{checkedRows}/{order.lines.length} satır doğrulandı. {issued?"Geçmiş sipariş yeni üretim belgesi olarak gönderilemez.":"Önce eksik ölçüleri doğrulayın."}</p>{!issued&&<button type="button" className="glass-review-jump" onClick={showMissingMeasure}>Eksik ölçüyü göster</button>}</div>}
+          <label className="glass-production-label"><input id="glass-production-confirm" aria-label="Yukarıdaki doğrulanmış tüm gerçek kesim satırlarını kontrol ettim, camcıya gönderilmesini onaylıyorum." type="checkbox" checked={approved} disabled={!exactMeasurements} onChange={e => onApprove(e.target.checked)} /> Ölçüleri kontrol ettim, gönderimi onaylıyorum.</label>
+          <details className="glass-detail glass-review-info"><summary>ⓘ Onay bilgisi</summary><p>Camcıya göndermeden önce en, boy, adet, renk, cam özelliği ve delikleri üretici teknik ölçüleri ile karşılaştırın. Tahmini değerler otomatik olarak doğru kabul edilmez. Satır doğrulamaları kaydedilir; bağlı teklif veya satır değişirse geçersiz olur. Belge gönderme onayı yalnızca bu oturum içindir.</p></details>
         </section>
         <details className="glass-detail"><summary>Belge seçenekleri</summary><div className="glass-document-options">
           <label><input type="checkbox" checked={includeSupplierCost} onChange={e => onIncludeSupplierCost(e.target.checked)}/> Camcı maliyetini belgeye ekle</label>
           <label><input type="checkbox" checked={inkSaver} onChange={e => onInkSaver(e.target.checked)}/> Az mürekkepli belge</label>
         </div></details>
-        {!documentReady && <p role="status" className="glass-document-warning">{measuresValid ? "Nihai belge için gerçek kesim satırlarını doğrulayıp üretim onayını verin." : order.lines.length ? "Belge oluşturmak için yukarıdaki kırmızı işaretli cam ölçülerini düzeltin." : "Belge oluşturmak için en az bir cam satırı ekleyin."}</p>}
+        {!documentReady && exactMeasurements && <p role="status" className="glass-document-warning">Nihai PDF için ölçü onayı gerekli.</p>}
         {!documentReady && measuresValid && <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-amber-200" disabled={pdfBusy} onClick={onDownloadPreliminary}>Tahmini kontrol PDF indir · kesim yapılmaz</button>}
         <div className="glass-share-actions">
-          <button type="button" disabled={pdfBusy || sharingBusy} onClick={() => requireReview(onSharePdf)} className="glass-share-primary inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 disabled:opacity-60">
+          <button type="button" disabled={pdfBusy || sharingBusy} onClick={() => requireReview(onSharePdf,includeSupplierCost)} className="glass-share-primary inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 disabled:opacity-60">
             <Share2 className="w-4 h-4"/> {pdfBusy ? "PDF hazırlanıyor…" : sharingBusy ? "Paylaşım açılıyor…" : pdfReady ? pdfShareAvailable ? "WhatsApp’ta PDF paylaş" : "WhatsApp’ı aç ve PDF indir" : "Camcı PDF’sini hazırla"}
           </button>
           {documentReady && pdfReady && <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 px-4 py-3 text-sm font-bold text-emerald-300"><MessageCircle className="w-4 h-4"/> WhatsApp’ta alıcı seç</a>}
-          {documentReady && pdfReady && <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onDownloadPdf)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-60"><Download className="w-4 h-4"/> PDF indir</button>}
+          {documentReady && pdfReady && <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onDownloadPdf,includeSupplierCost)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-60"><Download className="w-4 h-4"/> PDF indir</button>}
           <details className="glass-detail"><summary>Diğer belge işlemleri</summary><div className="flex flex-wrap gap-2 mt-2">
-          <button type="button" disabled={pdfBusy||sharingBusy} onClick={() => requireReview(onPrint)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-800 px-4 py-3 text-sm font-bold text-white">
+          <button type="button" disabled={pdfBusy||sharingBusy} onClick={() => requireReview(onPrint,includeSupplierCost)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-800 px-4 py-3 text-sm font-bold text-white">
             <Printer className="w-4 h-4" /> Yazdır
           </button></div></details>
         </div>
@@ -836,11 +864,11 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <div className="glass-order-confirmation">
           <strong className="text-sm">{order.orderStatus==="draft"?"Taslak kaydedildi · borç henüz oluşmadı":"Sipariş verildi · borç muhasebe özetinde"}</strong>
           <p className="text-xs text-slate-400">{order.orderStatus === "draft" ? "PDF paylaşımı borç oluşturmaz. Camcıya gerçekten sipariş verdiğinizde aşağıdaki düğmeyi kullanın." : "Sipariş kaydı ön muhasebe ve ana ekranla eşleşir. Ödemeleri Camcı Borç bölümünden takip edin."}</p>
-          {order.orderStatus==="draft" && <button type="button" disabled={commitBusy} onClick={()=>requireReview(onMarkOrdered)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</button>}
+          {order.orderStatus==="draft" && <button type="button" disabled={commitBusy} onClick={()=>requireReview(onMarkOrdered,true)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</button>}
           {order.orderStatus!=="draft" && <button type="button" onClick={onOpenDebt} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Camcı Borç ve ödemeleri aç</button>}
           {order.orderStatus!=="draft" && <button type="button" disabled={commitBusy} onClick={onReturnDraft} className="text-xs font-bold text-rose-300">Yanlış işaretlendi / sipariş iptal edildi</button>}
         </div>
-        <p className="text-[11px] text-slate-400">Müşteri adı, telefonu, adresi ve satış tutarı camcı belgesine eklenmez. WhatsApp bağlantısı yalnız bir mesaj taslağını açar; PDF’yi otomatik eklemez veya göndermez. Alıcıyı siz seçersiniz.</p>
+        <details className="glass-detail glass-review-info"><summary>ⓘ Paylaşım ve gizlilik bilgisi</summary><p className="text-xs text-slate-400">Müşteri adı, telefonu, adresi ve satış tutarı camcı belgesine eklenmez. Mobil paylaşım ekranından WhatsApp ve alıcıyı seçin; masaüstünde indirilen belgeyi kendiniz ekleyin. Otomatik gönderim yapılmaz.</p></details>
 
       </section>
       <button type="button" onClick={onDelete} className="text-xs font-bold text-rose-300">Siparişi sil</button>
@@ -848,28 +876,40 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   );
 }
 
-function GlassActualReviewRow({order,line,index,sourceFingerprint,disabled,documentLine,onDocumentVerify,onVerify}:{
-  order: GlassOrder; line: GlassOrder["lines"][number]; index:number; sourceFingerprint?:string; disabled:boolean;
+function GlassActualReviewRow({order,line,index,sourceFingerprint,disabled,highlight,documentLine,onDocumentVerify,onVerify}:{
+  order: GlassOrder; line: GlassOrder["lines"][number]; index:number; sourceFingerprint?:string; disabled:boolean; highlight:boolean;
   documentLine: GlassOrder["lines"][number] | null;
   onDocumentVerify:(line:GlassOrder["lines"][number])=>void;
   onVerify:(actual:{widthMm:number;heightMm:number;quantity:number;evidence:string})=>void;
 }) {
   const [width,setWidth]=useState("");const [height,setHeight]=useState("");const [quantity,setQuantity]=useState("");const [evidence,setEvidence]=useState("");
   const verified=glassLineReviewReady(order,line,sourceFingerprint);
-  return <article className="rounded-xl border border-slate-700 p-3 space-y-2">
+  const [attempt,setAttempt]=useState(false);
+  const errors=glassLineFieldErrors({widthMm:Number(width),heightMm:Number(height),quantity:Number(quantity)});
+  const sourceError=evidence.trim().length<5;
+  const prefix="glass-review-row-"+index;
+  const confirmActual=()=>{
+    setAttempt(true);
+    const missing=errors.widthMm?"width":errors.heightMm?"height":errors.quantity?"quantity":sourceError?"evidence":null;
+    if(missing){const field=document.getElementById(prefix+"-"+missing);field?.scrollIntoView({block:"center",behavior:"smooth"});field?.focus({preventScroll:true});return;}
+    onVerify({widthMm:Number(width),heightMm:Number(height),quantity:Number(quantity),evidence});
+  };
+  const fieldProps=(key:string,error:string|boolean)=>({id:prefix+"-"+key,"aria-invalid":attempt&&!!error,"data-valid":attempt&&!error,"aria-describedby":attempt&&error?prefix+"-"+key+"-error":undefined});
+  const fieldError=(key:string,error:string)=>attempt&&error?<span id={prefix+"-"+key+"-error"} className="ml-field-error">{error}</span>:null;
+  return <article id={prefix} tabIndex={-1} data-invalid={highlight&&!verified} data-verified={verified} className="glass-actual-review-row">
     <div className="flex flex-wrap justify-between gap-2 text-xs"><strong>Cam {index+1} · {line.note || "Ölçü satırı"}</strong><b className={verified?"text-emerald-300":"text-amber-200"}>{verified?"Gerçek ölçü doğrulandı":line.measureSource==="document"?"Belge referansı · teyit gerekli":"Tahmini / doğrulanmadı"}</b></div>
     <p className="text-xs">{line.widthMm || "—"} × {line.heightMm || "—"} mm × {line.quantity || "—"} adet · {line.glassColor} {line.glassFeature}{line.holeNote?" · "+line.holeNote:""}</p>
     {verified && <p className="text-xs">Kaynak: {line.measureReview?.evidence}</p>}
-    {!verified && !disabled && documentLine && <button type="button" className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950" onClick={()=>onDocumentVerify(documentLine)}>Seçilen birebir belge satırını karşılaştırdım ve doğruladım</button>}
-    {!verified && !disabled && <details className="glass-detail"><summary>Gerçek kesim ölçülerini gir / doğrula</summary>
+    {!verified && !disabled && documentLine && <button type="button" className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950" data-glass-document-verify onClick={()=>onDocumentVerify(documentLine)}>Seçilen birebir belge satırını karşılaştırdım ve doğruladım</button>}
+    {!verified && !disabled && <details className="glass-detail glass-row-inputs" data-glass-row-review><summary>Gerçek kesim ölçülerini gir / doğrula</summary>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
-      <label className="text-xs">Gerçek EN (mm)<input type="number" min="1" step="any" className={inputClass} value={width} onChange={e=>setWidth(e.target.value)} /></label>
-      <label className="text-xs">Gerçek BOY (mm)<input type="number" min="1" step="any" className={inputClass} value={height} onChange={e=>setHeight(e.target.value)} /></label>
-      <label className="text-xs">Gerçek ADET<input type="number" min="1" step="1" className={inputClass} value={quantity} onChange={e=>setQuantity(e.target.value)} /></label>
+      <label className="text-xs">Gerçek EN (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Gerçek EN (mm)" {...fieldProps("width",errors.widthMm)} value={width} onChange={e=>setWidth(e.target.value)} />{fieldError("width",errors.widthMm)}</label>
+      <label className="text-xs">Gerçek BOY (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Gerçek BOY (mm)" {...fieldProps("height",errors.heightMm)} value={height} onChange={e=>setHeight(e.target.value)} />{fieldError("height",errors.heightMm)}</label>
+      <label className="text-xs">Gerçek ADET<input type="number" min="1" step="1" className={inputClass} aria-label="Gerçek ADET" {...fieldProps("quantity",errors.quantity)} value={quantity} onChange={e=>setQuantity(e.target.value)} />{fieldError("quantity",errors.quantity)}</label>
       </div>
-      <label className="block text-xs">Gerçek teknik kaynak (belge no / tarih / ölçüm açıklaması)<input className={inputClass} value={evidence} maxLength={300} onChange={e=>setEvidence(e.target.value)} placeholder="Örn. WinNice imalat fişi, tarih ve cephe" /></label>
-      <p className="text-xs">Bu değerlerin üretici veya saha ölçümünden alındığını ve cam türü/delik bilgisiyle eşleştiğini doğrulayın.</p>
-      <button type="button" disabled={!width || !height || !quantity || evidence.trim().length<5 || (!!order.quoteId&&!sourceFingerprint)} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50" onClick={()=>onVerify({widthMm:Number(width),heightMm:Number(height),quantity:Number(quantity),evidence})}>Bu gerçek ölçü satırını doğrula</button>
+      <label className="block text-xs">Gerçek teknik kaynak (belge no / tarih / ölçüm açıklaması)<input className={inputClass} aria-label="Gerçek teknik kaynak (belge no / tarih / ölçüm açıklaması)" {...fieldProps("evidence",sourceError)} value={evidence} maxLength={300} onChange={e=>setEvidence(e.target.value)} placeholder="Örn. WinNice imalat fişi, tarih ve cephe" />{fieldError("evidence",sourceError?"Gerçek teknik kaynak gerekli (en az 5 karakter).":"")}</label>
+      <details className="glass-detail glass-review-info"><summary>ⓘ Kaynak bilgisi</summary><p className="text-xs">Bu değerlerin üretici veya saha ölçümünden alındığını ve cam türü/delik bilgisiyle eşleştiğini doğrulayın.</p></details>
+      <button type="button" disabled={!!order.quoteId&&!sourceFingerprint} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50" onClick={confirmActual}>Bu gerçek ölçü satırını doğrula</button>
     </details>}
   </article>;
 }
