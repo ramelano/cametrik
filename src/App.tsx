@@ -16,6 +16,10 @@ import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts
 import { referenceMaterialPlan } from "./lib/giosafe-materials";
 import { ReferenceMaterialPanel } from "./components/ReferenceMaterialPanel";
 import { GioSafeCostCalculator } from "./components/GioSafeCostCalculator";
+import { glassOrderCatalogRate } from "./lib/glass-order-catalog";
+import { GioSafeCatalogPanel } from "./components/GioSafeCatalogPanel";
+import { fetchGioSafeCatalog, saveGioSafeCatalog, resetGioSafeCatalog, type GioSafeCatalogSnapshot } from "./lib/giosafe-catalog-store";
+import type { GioSafePriceCatalog } from "./lib/giosafe-price-catalog";
 import { matchingDocumentReference, selectedDocumentReference, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
@@ -2208,6 +2212,64 @@ export default function App() {
   const [manufacturingBusy, setManufacturingBusy] = useState(false);
   const [preparedManufacturingPdf,setPreparedManufacturingPdf]=useState<{key:string;file:File}|null>(null);
   const [tenantCloudReady, setTenantCloudReady] = useState(false);
+  // Shared dated defaults are read only by an authenticated firm. Overrides are
+  // private to that firm. Never carry a prior tenant's catalog across a session.
+  const catalogSession=readAppSession();
+  const catalogKey=viewMode==="member"&&!adminSupportFirm&&supabase&&cloudTenantId&&tenantCloudReady&&catalogSession?.username===activeTenantUsername
+    ? JSON.stringify([cloudTenantId,activeTenantUsername,catalogSession?.at]) : "";
+  const catalogKeyRef=useRef("");
+  catalogKeyRef.current=catalogKey;
+  const [catalogState,setCatalogState]=useState<{key:string;snapshot:GioSafeCatalogSnapshot|null;loading:boolean;error:string}>({key:"",snapshot:null,loading:false,error:""});
+  const catalogSnapshot=catalogState.key===catalogKey&&catalogKey?catalogState.snapshot:null;
+  const currentGioSafeCatalog=catalogSnapshot?.catalog??null;
+  const [catalogReload,setCatalogReload]=useState(0);
+  const catalogWriteRef=useRef("");
+  const catalogLoadEpoch=useRef(0);
+  useEffect(()=>{
+    const epoch=++catalogLoadEpoch.current;
+    if(!catalogKey){setCatalogState({key:"",snapshot:null,loading:false,error:""});return;}
+    if(catalogWriteRef.current===catalogKey)return;
+    let cancelled=false;
+    setCatalogState(prev=>({key:catalogKey,snapshot:prev.key===catalogKey?prev.snapshot:null,loading:true,error:""}));
+    void fetchGioSafeCatalog(cloudTenantId).then(snapshot=>{
+      if(!cancelled&&catalogLoadEpoch.current===epoch&&catalogKeyRef.current===catalogKey)setCatalogState({key:catalogKey,snapshot,loading:false,error:""});
+    }).catch(error=>{
+      if(!cancelled&&catalogLoadEpoch.current===epoch&&catalogKeyRef.current===catalogKey)setCatalogState({key:catalogKey,snapshot:null,loading:false,error:error instanceof Error?error.message:"Fiyat listesi yüklenemedi."});
+    });
+    return()=>{cancelled=true;};
+  },[catalogKey,catalogReload,cloudRefreshToken]);
+  const saveCatalogForFirm=async(catalog:GioSafePriceCatalog):Promise<boolean>=>{
+    const key=catalogKey, tenantId=cloudTenantId, snapshot=catalogSnapshot;
+    if(!key||!snapshot||catalogState.loading||catalogState.error||catalogWriteRef.current===key)return false;
+    catalogWriteRef.current=key;
+    catalogLoadEpoch.current++;
+    try{
+      const version=await saveGioSafeCatalog(tenantId,catalog,snapshot.overrideVersion);
+      if(catalogKeyRef.current!==key)return false;
+      setCatalogState({key,snapshot:{...snapshot,override:catalog,catalog,overrideVersion:version},loading:false,error:""});
+      showToast("Firma fiyatları kaydedildi.","success");return true;
+    }catch(error){
+      if(catalogKeyRef.current===key){const msg=error instanceof Error?error.message:"Fiyatlar kaydedilemedi.";showToast(msg,"warning");setCatalogReload(n=>n+1);}
+      return false;
+    }finally{if(catalogWriteRef.current===key)catalogWriteRef.current="";}
+  };
+  const resetCatalogForFirm=async():Promise<boolean>=>{
+    const key=catalogKey,tenantId=cloudTenantId,snapshot=catalogSnapshot;
+    if(!key||!snapshot?.defaults||catalogState.loading||catalogState.error||catalogWriteRef.current===key)return false;
+    catalogWriteRef.current=key;
+    catalogLoadEpoch.current++;
+    try{
+      await resetGioSafeCatalog(tenantId,snapshot.overrideVersion);
+      if(catalogKeyRef.current!==key)return false;
+      const refreshed=await fetchGioSafeCatalog(tenantId);
+      if(catalogKeyRef.current!==key)return false;
+      setCatalogState({key,snapshot:refreshed,loading:false,error:""});
+      showToast("Varsayılan fiyatlar geri yüklendi.","success");return true;
+    }catch(error){
+      if(catalogKeyRef.current===key){showToast(error instanceof Error?error.message:"Varsayılan fiyatlar yüklenemedi.","warning");setCatalogReload(n=>n+1);}
+      return false;
+    }finally{if(catalogWriteRef.current===key)catalogWriteRef.current="";}
+  };
   useEffect(() => {
     if (!bootLoading) return;
     if (tenantCloudReady) { setBootLoading(false); return; }
@@ -2714,7 +2776,9 @@ export default function App() {
       salePrice: quoteTotal(quote),
       prices: glassPrices,
     });
-    setGlassOrders((prev) => [order, ...prev]);
+    const catalogRate=glassOrderCatalogRate(order,glassPrices,currentGioSafeCatalog);
+    const pricedOrder=catalogRate?{...order,unitPriceOverride:catalogRate.netUnitPrice}:order;
+    setGlassOrders((prev) => [pricedOrder, ...prev]);
     setGlassFocusOrderId(order.id);
     requestMemberNavigation("glass");
     showToast(order.lines.some(line => line.widthMm > 0 && line.heightMm > 0) ? `${order.orderCode} tahmini ölçülerle oluşturuldu; üretim onayı gerekli.` : "Taslak açıldı; teklif ölçüleri geçersiz, elle kontrol edin.");
@@ -4650,7 +4714,7 @@ export default function App() {
                       {materialCostOverride!==null&&<button type="button" className="cf-ghost" onClick={()=>{setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Tahmini maliyete dön</button>}
                       {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
                     </div>
-                    {studioStep===5&&<GioSafeCostCalculator items={effectiveItems} workshop={workshopSettings} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
+                    {studioStep===5&&<GioSafeCostCalculator key={catalogKey||"no-catalog-session"} items={effectiveItems} workshop={workshopSettings} catalog={currentGioSafeCatalog} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
                     <div className="ml-studio-price-metrics" aria-label="Teklif kâr tahmini">
                       <div><small>Satış (KDV hariç)</small><strong>{formatMoney(studioCostSummary.netSales)}</strong></div>
                       <div><small>Toplam maliyet (tahmini)</small><strong>{studioCostSummary.costValid?formatMoney(studioCostSummary.totalCost):"Hesaplanamadı"}</strong></div>
@@ -4952,6 +5016,8 @@ export default function App() {
             {memberTab === "glass" && (
               <Suspense fallback={<div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-10 text-sm text-slate-400">Cam siparişi yükleniyor…</div>}>
                 <GlassOrderModule
+                  key={catalogKey||"no-catalog-session"}
+                  catalog={currentGioSafeCatalog}
                   companyName={firmSettings.companyName || "Cametrik"}
                   companyEmail={firmSettings.email || ""}
                   companyPhone={firmSettings.phone || ""}
@@ -5217,7 +5283,7 @@ export default function App() {
             {memberTab === "settings" && (
               <div className="max-w-5xl mx-auto px-3 sm:px-6 py-6 space-y-5">
                 <h1 className="ml-page-title">Ayarlar</h1>
-                <nav className="ml-steps ml-settings-nav" aria-label="Firma ayarları">{[["profile","Firma profili"],["workshop","Atölye"],["pricing","Fiyatlandırma"],["documents","Belgeler"],["data","Veri ve yedek"],["security","Güvenlik"]].map(([id,label]) => <button key={id} type="button" aria-current={memberSettingsSection === id ? "page" : undefined} onClick={() => setMemberSettingsSection(id)}>{label}</button>)}</nav>
+                <nav className="ml-steps ml-settings-nav" aria-label="Firma ayarları">{[["profile","Firma profili"],["workshop","Atölye"],["pricing","Fiyatlandırma"],["catalog","Malzeme fiyatları"],["documents","Belgeler"],["data","Veri ve yedek"],["security","Güvenlik"]].map(([id,label]) => <button key={id} type="button" aria-current={memberSettingsSection === id ? "page" : undefined} onClick={() => setMemberSettingsSection(id)}>{label}</button>)}</nav>
                 <section className="ml-settings-panel" hidden={memberSettingsSection !== "workshop"} aria-label="Atölye">
                 <WorkshopSettingsCard settings={workshopSettings} onChange={(patch) => {
                   setWorkshopSettings((prev) => {
@@ -5374,6 +5440,13 @@ export default function App() {
                     </div>
                   </div>
                 </section>
+                {memberSettingsSection==="catalog"&&<section className="ml-settings-panel" aria-label="Malzeme fiyatları">
+                  <GioSafeCatalogPanel key={catalogKey||"no-session"} catalog={currentGioSafeCatalog} defaults={catalogSnapshot?.defaults??null}
+                    loading={Boolean(catalogKey)&&((catalogState.key!==catalogKey)||catalogState.loading)}
+                    error={!catalogKey?"Fiyat listesine erişmek için buluta bağlı firma oturumu gerekli.":catalogState.error}
+                    onSave={saveCatalogForFirm} onReset={resetCatalogForFirm} readOnly={!catalogKey||Boolean(adminSupportFirm)||Boolean(catalogState.error)} />
+                  {!!catalogKey&&!!catalogState.error&&<button type="button" className="cf-ghost" onClick={()=>setCatalogReload(n=>n+1)}>Tekrar yükle</button>}
+                </section>}
                 <section className="ml-settings-panel" hidden={memberSettingsSection !== "documents"} aria-label="Belgeler">
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
                   <div className="text-xs font-bold uppercase tracking-wider text-amber-400">
