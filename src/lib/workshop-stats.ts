@@ -1,9 +1,10 @@
-import { glassPaymentAccountId } from "./glass-finance";
+import { recordedGlassJobCosts } from "./glass-finance";
+import { installmentRemaining, recordedExpenseExKnownVat, type FinanceInstallment } from "../finance/model";
 // Atölye istatistikleri: teklif, tahsilat, gider ve cam siparişinden saf hesaplar.
 
 import { parseLooseDate } from "./home-summary";
-import { calcQuoteTotals } from "./pricing";
-import { calcGlassOrderCost, lineM2, orderBalance, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./glass-order";
+import { quoteSaleAmounts } from "./pricing";
+import { hasRecordedGlassCost, calcGlassOrderCost, lineM2, orderBalance, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./glass-order";
 
 export type StatsPeriod = "month" | "quarter" | "year" | "all";
 
@@ -23,6 +24,7 @@ export type StatsQuote = {
   projectTitle?: unknown;
   discountPercent?: unknown;
   vatIncluded?: unknown;
+  vatRate?: unknown;
   items?: Array<{ seriesName?: unknown; seriesId?: unknown; mechType?: unknown; widthCm?: unknown; heightCm?: unknown; quantity?: unknown; unitPrice?: unknown }>;
 };
 
@@ -35,6 +37,8 @@ export type StatsEntry = {
   isClosed?: unknown;
   customerName?: unknown;
   quoteCode?: unknown;
+  vatRate?: unknown;
+  installmentId?: unknown;
 };
 
 export type MonthPoint = { key: string; label: string; revenue: number; collected: number };
@@ -44,7 +48,6 @@ export type CustomerRevenueRow = { name: string; revenue: number; jobs: number }
 export type OverdueRow = { id: string; customerName: string; quoteCode: string; amount: number; dueDate: string; reason: string };
 
 const INCOME = new Set(["income", "adjustment_in"]);
-const OUTGO = new Set(["expense", "refund", "adjustment_out"]);
 const MONTHS_TR = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"];
 
 const round2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -69,13 +72,11 @@ export function inPeriod(value: unknown, period: StatsPeriod, now = new Date()):
 }
 
 export function quoteSaleTotal(quote: StatsQuote, vatRate = 20): number {
-  const items = (Array.isArray(quote.items) ? quote.items : []).map((item) => ({
-    widthCm: Number(item.widthCm) || 0,
-    heightCm: Number(item.heightCm) || 0,
-    quantity: Number(item.quantity) || 1,
-    unitPrice: Number(item.unitPrice) || 0,
-  }));
-  return calcQuoteTotals(items, Number(quote.discountPercent) || 0, Boolean(quote.vatIncluded), vatRate).grandTotal;
+  return quoteSaleAmounts(quote, vatRate).grossSales;
+}
+
+export function quoteNetSales(quote: StatsQuote, vatRate = 20): number {
+  return quoteSaleAmounts(quote, vatRate).netSales;
 }
 
 export function systemTypeOf(quote: StatsQuote): string {
@@ -120,33 +121,41 @@ export function computeWorkshopStats(input: {
   now?: Date;
   vatRate?: number;
   receivables?: Array<{ customerName?: string; quoteCode?: string; remaining?: number; date?: unknown; deliveryDate?: unknown }>;
-  installments?: Array<{ id?: string; customerName?: string; quoteCode?: string; amount?: number; dueDate?: string; status?: string; direction?: string; isDeleted?: boolean }>;
+  installments?: FinanceInstallment[];
 }) {
   const now = input.now || new Date();
   const vatRate = Number(input.vatRate ?? 20);
   const quotes = (input.quotes || []).filter((quote) => inPeriod(quote.date, input.period, now) || (input.period === "all" && !parseLooseDate(quote.date)));
   const approved = quotes.filter((quote) => quote.status === "approved");
   const pending = quotes.filter((quote) => quote.status === "pending");
-  const revenue = round2(approved.reduce((sum, quote) => sum + quoteSaleTotal(quote, vatRate), 0));
+  const revenue = round2(approved.reduce((sum, quote) => sum + quoteNetSales(quote, vatRate), 0));
+  const grossRevenue = round2(approved.reduce((sum, quote) => sum + quoteSaleTotal(quote, vatRate), 0));
   const collected = round2((input.entries || []).reduce((sum, entry) => {
     if (!INCOME.has(String(entry.kind))) return sum;
     if (entry.dueDate && !entry.isClosed) return sum;
     if (!inPeriod(entry.date, input.period, now) && !(input.period === "all" && !parseLooseDate(entry.date))) return sum;
     return sum + (Number(entry.amount) || 0);
   }, 0));
-  const linkedPaymentIds = new Set((input.glassPayments || []).filter(p=>!p.isDeleted&&glassPaymentAccountId(p)).map(p=>p.id));
+  // Settlement of an issued non-zero supplier order cost is not an
+  // additional cost, even when the payment and order fall in different periods.
+  const linkedPaymentIds = new Set(recordedGlassJobCosts(input.glassOrders || [], input.glassPrices || [], input.glassPayments || [])
+    .filter(row => row.cost > 0).flatMap(row => row.paymentEntryIds));
   const expenses = round2((input.entries || []).reduce((sum, entry) => {
-    if (!OUTGO.has(String(entry.kind)) || linkedPaymentIds.has(String(entry.id))) return sum;
+    if (entry.kind !== "expense" || linkedPaymentIds.has(String(entry.id))) return sum;
     if (entry.dueDate && !entry.isClosed) return sum;
     if (!inPeriod(entry.date, input.period, now) && !(input.period === "all" && !parseLooseDate(entry.date))) return sum;
-    return sum + (Number(entry.amount) || 0);
+    return sum + recordedExpenseExKnownVat(entry.amount, entry.vatRate);
   }, 0));
 
   const liveOrders = (input.glassOrders || []).filter((order) => order && !order.isDeleted && order.orderStatus !== "draft");
-  const periodOrders = liveOrders.filter((order) => inPeriod(order.createdAt || order.deliveryDate || order.updatedAt, input.period, now) || (input.period === "all"));
-  const glassCost = round2(periodOrders.reduce((sum, order) => sum + calcGlassOrderCost(order, input.glassPrices || []).payable, 0));
+  const periodOrders = liveOrders.filter((order) => inPeriod(order.createdAt || order.deliveryDate || order.updatedAt, input.period, now));
+  const periodGlassCosts = recordedGlassJobCosts(periodOrders, input.glassPrices || [], input.glassPayments || []);
+  const missingGlassCostCount = periodGlassCosts.filter(row => row.unknownCost).length;
+  const glassCost = round2(periodGlassCosts.reduce((sum, cost) => sum + cost.cost, 0));
+  const knownPeriodOrders = periodOrders.filter(order => hasRecordedGlassCost(order, input.glassPrices || []));
+  const glassPayable = round2(knownPeriodOrders.reduce((sum, order) => sum + calcGlassOrderCost(order, input.glassPrices || []).payable, 0));
   const glassPaid = round2(periodOrders.reduce((sum, order) => sum + orderBalance(order, input.glassPrices || [], input.glassPayments || []).paid, 0));
-  const glassDebt = round2(periodOrders.reduce((sum, order) => sum + orderBalance(order, input.glassPrices || [], input.glassPayments || []).remaining, 0));
+  const glassDebt = round2(knownPeriodOrders.reduce((sum, order) => sum + orderBalance(order, input.glassPrices || [], input.glassPayments || []).remaining, 0));
   const glassM2 = round2(periodOrders.reduce((sum, order) => sum + (order.lines || []).reduce((lineSum, line) => lineSum + lineM2(line), 0), 0));
 
   const specMap = new Map<string, number>();
@@ -169,7 +178,7 @@ export function computeWorkshopStats(input: {
     const name = systemTypeOf(quote);
     const row = systemMap.get(name) || { name, count: 0, amount: 0 };
     row.count += 1;
-    row.amount = round2(row.amount + quoteSaleTotal(quote, vatRate));
+    row.amount = round2(row.amount + quoteNetSales(quote, vatRate));
     systemMap.set(name, row);
   }
   const systems = [...systemMap.values()].sort((a, b) => b.count - a.count);
@@ -178,7 +187,7 @@ export function computeWorkshopStats(input: {
   for (const quote of approved) {
     const name = String(quote.customerName || "Müşteri");
     const row = customerMap.get(name) || { name, revenue: 0, jobs: 0 };
-    row.revenue = round2(row.revenue + quoteSaleTotal(quote, vatRate));
+    row.revenue = round2(row.revenue + quoteNetSales(quote, vatRate));
     row.jobs += 1;
     customerMap.set(name, row);
   }
@@ -199,15 +208,15 @@ export function computeWorkshopStats(input: {
   const months = eachMonth(chartStart, end).slice(-12);
   const monthly: MonthPoint[] = months.map((key) => ({ key, label: monthLabel(key), revenue: 0, collected: 0 }));
   const monthIndex = new Map(monthly.map((row, index) => [row.key, index]));
-  for (const quote of (input.quotes || []).filter((row) => row.status === "approved")) {
+  for (const quote of approved) {
     const date = parseLooseDate(quote.date);
     if (!date) continue;
     const idx = monthIndex.get(monthKey(date));
     if (idx == null) continue;
-    monthly[idx].revenue = round2(monthly[idx].revenue + quoteSaleTotal(quote, vatRate));
+    monthly[idx].revenue = round2(monthly[idx].revenue + quoteNetSales(quote, vatRate));
   }
   for (const entry of input.entries || []) {
-    if (!INCOME.has(String(entry.kind)) || (entry.dueDate && !entry.isClosed)) continue;
+    if (!INCOME.has(String(entry.kind)) || (entry.dueDate && !entry.isClosed) || !inPeriod(entry.date, input.period, now)) continue;
     const date = parseLooseDate(entry.date);
     if (!date) continue;
     const idx = monthIndex.get(monthKey(date));
@@ -217,15 +226,21 @@ export function computeWorkshopStats(input: {
 
   const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const overdue: OverdueRow[] = [];
+  const paymentLinks = (input.entries || []).map(entry => ({
+    id: String(entry.id || ""), installmentId: entry.installmentId == null ? undefined : String(entry.installmentId),
+    kind: String(entry.kind || ""), amount: Number(entry.amount) || 0,
+  }));
   for (const inst of input.installments || []) {
-    if (inst.isDeleted || inst.status !== "open" || inst.direction === "out") continue;
+    if (inst.direction === "out") continue;
+    const remaining = installmentRemaining(inst, paymentLinks);
+    if (remaining <= 0) continue;
     const due = String(inst.dueDate || "").slice(0, 10);
     if (!due || due >= todayIso) continue;
     overdue.push({
       id: String(inst.id || due + inst.customerName),
       customerName: String(inst.customerName || "Müşteri"),
       quoteCode: String(inst.quoteCode || ""),
-      amount: round2(Number(inst.amount) || 0),
+      amount: remaining,
       dueDate: due,
       reason: "Taksit vadesi geçti",
     });
@@ -263,10 +278,16 @@ export function computeWorkshopStats(input: {
 
   return {
     revenue,
+    grossRevenue,
     collected,
     glassCost,
+    glassPayable,
+    missingGlassCostCount,
     expenses,
-    netProfit: round2(revenue - glassCost - expenses),
+    // A period comparison of net sales less recorded costs, not a statutory
+    // profit figure. Unrecorded costs, accrual timing, tax, etc. are unknown.
+    recordedMargin: round2(revenue - glassCost - expenses),
+    hasRecordedCosts: glassCost > 0 || expenses > 0,
     given,
     approvedCount,
     pendingCount,

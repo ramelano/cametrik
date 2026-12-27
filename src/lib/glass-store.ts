@@ -8,6 +8,9 @@ import {
   normalizeGlassPayment,
   normalizeSupplierPrice,
   starterSupplierPrices,
+  isUntouchedStarterSupplierPrice,
+  supplierPriceFingerprint,
+  scopeStarterSupplierPrice,
   type GlassOrder,
   type GlassOrderPayment,
   type GlassSupplierPrice,
@@ -41,7 +44,8 @@ export function readLocalGlassBundle(username: string) {
   const pricesRaw = readJson(prefix + "glass-prices");
   const ordersRaw = readJson(prefix + "glass-orders");
   const paymentsRaw = readJson(prefix + "glass-payments");
-  const prices = Array.isArray(pricesRaw) && pricesRaw.length ? pricesRaw.map(normalizeSupplierPrice) : starterSupplierPrices();
+  // An explicitly empty list is an intentional state; do not seed it again.
+  const prices = Array.isArray(pricesRaw) ? pricesRaw.map(normalizeSupplierPrice) : starterSupplierPrices(undefined, String(username || "").toLowerCase());
   return {
     prices,
     orders: Array.isArray(ordersRaw) ? ordersRaw.map(normalizeGlassOrder) : [],
@@ -201,10 +205,23 @@ export async function fetchGlassCloud(tenantId: string): Promise<GlassCloudBundl
   }
 }
 
-export function mergeGlassCloud(local: { prices: GlassSupplierPrice[]; orders: GlassOrder[]; payments: GlassOrderPayment[] }, remote: GlassCloudBundle) {
-  if (!remote.supported) return local;
+/** Keep all cloud IDs/tombstones so existing aliases can be safely updated by the user.
+ * Drop only duplicate local-only inserts that already exist in cloud, and the new
+ * untouched starter list when a tenant has already initialized its own prices. */
+export function mergeSupplierPrices(local: GlassSupplierPrice[], remote: GlassSupplierPrice[], tenantId?: string): GlassSupplierPrice[] {
+  if (tenantId) local = local.map(row => scopeStarterSupplierPrice(row, tenantId));
+  if (!remote.length) return mergeByUpdatedAt(local, remote);
+  const remoteIds = new Set(remote.map(row => row.id));
+  const exactRemote = new Set(remote.filter(row => !row.isDeleted).map(supplierPriceFingerprint));
+  const keep = local.filter(row => remoteIds.has(row.id) || row.isDeleted ||
+    (!isUntouchedStarterSupplierPrice(row) && !exactRemote.has(supplierPriceFingerprint(row))));
+  return mergeByUpdatedAt(keep, remote);
+}
+
+export function mergeGlassCloud(local: { prices: GlassSupplierPrice[]; orders: GlassOrder[]; payments: GlassOrderPayment[] }, remote: GlassCloudBundle, tenantId?: string) {
+  if (!remote.supported) return tenantId ? { ...local, prices: local.prices.map(row => scopeStarterSupplierPrice(row, tenantId)) } : local;
   return {
-    prices: remote.prices.length ? mergeByUpdatedAt(local.prices, remote.prices) : local.prices,
+    prices: mergeSupplierPrices(local.prices, remote.prices, tenantId),
     orders: mergeByUpdatedAt(local.orders, remote.orders),
     payments: mergeByUpdatedAt(local.payments, remote.payments),
   };
@@ -215,8 +232,17 @@ export async function syncGlassCloud(tenantId: string, bundle: { prices: GlassSu
   const probe = await supabase.from("glass_orders").select("id").eq("tenant_id", tenantId).limit(1);
   if (probe.error && missingTable(probe.error)) return false;
   if (probe.error) return false;
-  const prices = bundle.prices.filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
-  if (prices.length) await queueUpsert("glass_supplier_prices", prices.map((row) => priceToRow(tenantId, row)), "id", false, { bestEffort: true });
+  const prices = bundle.prices.map(row => scopeStarterSupplierPrice(row, tenantId)).filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
+  const initial = prices.filter(isUntouchedStarterSupplierPrice);
+  const userPrices = prices.filter(row => !isUntouchedStarterSupplierPrice(row));
+  // Fetch failure must not turn a fresh browser's samples into new cloud records.
+  // If two brand-new devices race, deterministic tenant IDs plus insert-only upsert
+  // prevent either from overwriting the other's edits or reviving deleted seeds.
+  if (initial.length) {
+    const existing = await supabase.from("glass_supplier_prices").select("id").eq("tenant_id", tenantId).limit(1);
+    if (!existing.error && !existing.data?.length) await queueUpsert("glass_supplier_prices", initial.map(row => priceToRow(tenantId, row)), "id", false, { bestEffort: true, ignoreDuplicates: true });
+  }
+  if (userPrices.length) await queueUpsert("glass_supplier_prices", userPrices.map((row) => priceToRow(tenantId, row)), "id", false, { bestEffort: true });
   const orders = bundle.orders.filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));
   if (orders.length) await queueUpsert("glass_orders", orders.map((row) => orderToRow(tenantId, row)), "id", false, { bestEffort: true });
   const payments = bundle.payments.filter((row) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.id));

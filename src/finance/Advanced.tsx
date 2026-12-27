@@ -21,7 +21,7 @@ const upsert = <T extends { id: string }>(list: T[], item: T) => (list.some((x) 
 export type AdvancedProps = {
   entries: FinanceEntry[]; extras: FinanceExtras; jobs: JobLike[]; customers: CustomerLike[]; accounts: FinanceAccount[];
   defaultAccountId: string; chequeAccountId: string; company: ExportCompany; today: string; lockedUntil: string;
-  onOpenMoney: (i: MoneyIntent) => void; onSaveEntry: (e: FinanceEntry) => void; onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
+  onOpenMoney: (i: MoneyIntent) => void; onSaveEntry: (e: FinanceEntry) => boolean | void; onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
   showToast: (m: string) => void; confirm: Confirm;
 };
 
@@ -137,7 +137,7 @@ function BillDialog({ bill, partyId, initialCategory = "Malzeme", parties, jobs,
     if (!f.partyId) return showToast("Cari seçin.");
     if (!f.date) return showToast("Tarih seçin.");
     if (!Number.isFinite(a) || a <= 0) return showToast("Tutar sıfırdan büyük olmalıdır.");
-    if (isLocked(f.date, lockedUntil)) return showToast("Bu tarih kapanmış döneme ait (" + dateTR(lockedUntil) + " ve öncesi). Ayarlar'dan dönem kilidini açın.");
+    if (isLocked(f.date, lockedUntil) || (bill && isLocked(bill.date, lockedUntil))) return showToast("Bu tarih kapanmış döneme ait (" + dateTR(lockedUntil) + " ve öncesi). Ayarlar'dan dönem kilidini açın.");
     const job = jobs.find((j) => j.id === f.quoteId);
     onSave({ ...f, amount: round2(a), quoteCode: job ? job.orderCode : "", quoteId: job ? job.id : "", updatedAt: nowIso() });
   };
@@ -148,7 +148,7 @@ function BillDialog({ bill, partyId, initialCategory = "Malzeme", parties, jobs,
         <Field label="Cari"><select className="fx-input" aria-invalid={attempted&&!f.partyId} value={f.partyId} onChange={(e) => set({ partyId: e.target.value })}>{parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>
         <MoneyAmountInput value={amount} onChange={setAmount} attempted={attempted} />
         <div className="fx-grid2">
-          <Field label="Tarih"><input className="fx-input" type="date" aria-invalid={attempted&&(!f.date||isLocked(f.date,lockedUntil))} value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+          <Field label="Tarih"><input className="fx-input" type="date" aria-invalid={attempted&&(!f.date||isLocked(f.date,lockedUntil)||(bill&&isLocked(bill.date,lockedUntil)))} value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
           <Field label="Son ödeme tarihi (isteğe bağlı)" hint="Girerseniz Vadeler'de görünür."><input className="fx-input" type="date" value={f.dueDate || ""} onChange={(e) => set({ dueDate: e.target.value })} /></Field>
           <Field label="Belge türü"><select className="fx-input" value={f.documentType || ""} onChange={(e) => set({ documentType: e.target.value })}><option value="">Belge yok</option>{DOCUMENT_TYPES.filter((d) => d.value !== "makbuz").map((d) => <option key={d.value} value={d.value}>{d.label}</option>)}</select></Field>
           <Field label="Belge no"><input className="fx-input" value={f.documentNo || ""} maxLength={60} onChange={(e) => set({ documentNo: e.target.value })} placeholder="Örn. ABC2026000123" /></Field>
@@ -286,7 +286,7 @@ function ChequeActionDialog(props: AdvancedProps & { cheque: FinanceCheque; type
   const subtitles = { collect: "Para seçtiğiniz hesaba geçer (kâr değişmez).", endorse: "Çek tedarikçiye verilir; tedarikçi borcunuzdan düşer.", bounce: "Çek portföyden çıkar ve müşterinin borcu geri gelir.", pay: "Bankadan çıkış olarak kasaya yansır ve kâr-zararda gider olur." };
   const done = (msg: string) => { props.showToast(msg); props.onClose(); };
   const run = () => {
-    if (isLocked(date, props.lockedUntil)) { props.showToast("Bu tarih kapanmış döneme ait. Ayarlar'dan dönem kilidini açın."); return; }
+    if (!date || isLocked(date, props.lockedUntil)) { props.showToast("Bu tarih kapanmış döneme ait. Ayarlar'dan dönem kilidini açın."); return; }
     const stamp = nowIso();
     if (type === "collect") {
       const transferId = crypto.randomUUID();
@@ -296,18 +296,20 @@ function ChequeActionDialog(props: AdvancedProps & { cheque: FinanceCheque; type
     if (type === "endorse") {
       if (!partyId) return;
       const entryId = crypto.randomUUID();
-      props.onSaveEntry({ id: entryId, kind: "expense", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, partyId, chequeId: cheque.id, customerName: parties.find((p) => p.id === partyId)?.name || "", category: "Tedarikçi ödemesi", description: label + " ciro edildi", updatedAt: stamp });
+      if (props.onSaveEntry({ id: entryId, kind: "expense", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, partyId, chequeId: cheque.id, customerName: parties.find((p) => p.id === partyId)?.name || "", category: "Tedarikçi ödemesi", description: label + " ciro edildi", updatedAt: stamp }) === false) return;
       props.onUpdateExtras((p) => ({ ...p, cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "endorsed", endorsedPartyId: partyId, settleEntryId: entryId, updatedAt: stamp } : c)) }));
       return done(label + " ciro edildi.");
     }
     if (type === "bounce") {
+      const original = props.entries.find(e=>e.id===cheque.entryId);
       const entryId = crypto.randomUUID();
-      props.onSaveEntry({ id: entryId, kind: "refund", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, chequeId: cheque.id, customerId: cheque.customerId, customerName: cheque.customerName, quoteId: cheque.quoteId, quoteCode: cheque.quoteCode, category: "Karşılıksız çek/senet", description: label + " karşılıksız çıktı", updatedAt: stamp });
+      if (props.onSaveEntry({ id: entryId, kind: "refund", amount: cheque.amount, date, paymentMethod: cheque.kind === "senet" ? "Senet" : "Çek", accountId: props.chequeAccountId, chequeId: cheque.id, customerId: cheque.customerId, customerName: cheque.customerName, quoteId: cheque.quoteId, quoteCode: cheque.quoteCode, installmentId: original?.installmentId || "", category: "Karşılıksız çek/senet", description: label + " karşılıksız çıktı", updatedAt: stamp }) === false) return;
       props.onUpdateExtras((p) => ({ ...p, cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "bounced", settleEntryId: entryId, updatedAt: stamp } : c)) }));
       return done(label + " karşılıksız olarak işlendi; müşterinin borcu geri geldi.");
     }
     const entry = props.entries.find((e) => e.id === cheque.entryId);
-    if (entry) props.onSaveEntry({ ...entry, isClosed: true, dueDate: entry.dueDate || cheque.dueDate, accountId, date, updatedAt: stamp });
+    if (!entry || isLocked(entry.date,props.lockedUntil)) { props.showToast("Çekin ilk kayıt tarihi kapanmış döneme ait veya hareket bulunamadı; ödeme işaretlenmedi."); return; }
+    if (props.onSaveEntry({ ...entry, isClosed: true, dueDate: entry.dueDate || cheque.dueDate, accountId, date, updatedAt: stamp }) === false) return;
     props.onUpdateExtras((p) => ({ ...p, cheques: p.cheques.map((c) => (c.id === cheque.id ? { ...c, status: "paid", updatedAt: stamp } : c)) }));
     done(label + " ödendi olarak işaretlendi.");
   };
@@ -349,9 +351,10 @@ function CashCountDialog(props: AdvancedProps & { onClose: () => void }) {
   const [adjust, setAdjust] = useState(true);
   const balances = useMemo(() => accountBalances(props.accounts, props.entries, props.extras.transfers, props.defaultAccountId), [props.accounts, props.entries, props.extras.transfers, props.defaultAccountId]);
   const expected = balances.rows.find((r) => r.account.id === accountId)?.balance || 0;
-  const counted = mode === "notes" ? countFromBreakdown(notes) : parseAmount(total);
+  const counted = mode === "notes" ? countFromBreakdown(notes) : parseMoneyEntry(total);
   const diff = Number.isFinite(counted) ? round2(counted - expected) : NaN;
   const save = () => {
+    if (isLocked(props.today,props.lockedUntil)) { props.showToast("Bugün kapanmış döneme ait; sayım kaydedilmedi."); return; }
     if (!Number.isFinite(counted) || counted < 0) { props.showToast("Sayılan tutarı girin."); return; }
     const stamp = nowIso(); const id = crypto.randomUUID();
     let adjustmentEntryId = "";

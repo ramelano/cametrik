@@ -15,8 +15,8 @@ const EXPENSE_ICONS: Record<string, React.ComponentType<{ className?: string }>>
 };
 const lower = (v: unknown) => String(v || "").trim().toLocaleLowerCase("tr");
 
-export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountId, vatEnabled, defaultVatRate, today, receipts, onSave, onClose, showToast, parties = [], chequeAccountId = "", lockedUntil = "", receiptPrefix = "MKB", existingDocNos = [] }: {
-  intent: MoneyIntent; jobs: JobStatus[]; customers: CustomerLike[]; accounts: FinanceAccount[]; defaultAccountId: string; vatEnabled: boolean; defaultVatRate: number; today: string;
+export function MoneyDialog({ intent, installmentLimit, jobs, customers, accounts, defaultAccountId, vatEnabled, defaultVatRate, today, receipts, onSave, onClose, showToast, parties = [], chequeAccountId = "", lockedUntil = "", receiptPrefix = "MKB", existingDocNos = [] }: {
+  intent: MoneyIntent; installmentLimit?: number; jobs: JobStatus[]; customers: CustomerLike[]; accounts: FinanceAccount[]; defaultAccountId: string; vatEnabled: boolean; defaultVatRate: number; today: string;
   receipts: ReceiptApi | null; onSave: (entry: FinanceEntry, extra?: MoneyExtra) => void; onClose: () => void; showToast: (m: string) => void;
   parties?: FinanceParty[]; chequeAccountId?: string; lockedUntil?: string; receiptPrefix?: string; existingDocNos?: string[];
 }) {
@@ -35,7 +35,7 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
   const [target, setTarget] = useState<Target>(initialTarget);
   const [step, setStep] = useState(() => (editing || intent.quoteId || intent.installment || (intent.partyId && !isIn) ? 2 : 1));
   const [kind, setKind] = useState<string>(editing?.kind || (isIn ? "income" : "expense"));
-  const [category, setCategory] = useState(editing?.category || intent.category || (intent.partyId && !isIn ? "Tedarikçi ödemesi" : ""));
+  const [category, setCategory] = useState(editing?.category || intent.category || (intent.installment ? (isIn ? "Tahsilat" : "Diğer gider") : intent.partyId && !isIn ? "Tedarikçi ödemesi" : ""));
   const liveParties = parties.filter((p) => !p.isDeleted && (!p.isArchived || p.id === (intent.partyId || editing?.partyId)));
   const [partyId, setPartyId] = useState(intent.partyId || editing?.partyId || "");
   const editingCheque = Boolean(editing?.chequeId);
@@ -47,7 +47,7 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
   const [docNo, setDocNo] = useState(editing ? editing.documentNo || "" : isIn ? nextDocumentNo(existingDocNos, receiptPrefix, Number(today.slice(0, 4)) || new Date().getFullYear()) : "");
   const presetJob = target.type === "job" ? jobs.find((j) => j.job.id === target.jobId) : undefined;
   const [amountText, setAmountText] = useState(() => {
-    const v = editing?.amount ?? intent.installment?.amount ?? intent.amount ?? (presetJob && !presetJob.done ? presetJob.remaining : undefined);
+    const v = editing?.amount ?? intent.amount ?? intent.installment?.amount ?? (presetJob && !presetJob.done ? presetJob.remaining : undefined);
     return v ? formatMoneyEntry(v) : "";
   });
   const [method, setMethod] = useState(editing ? editing.paymentMethod || "" : intent.method || "Nakit");
@@ -55,8 +55,8 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
   const [date, setDate] = useState(editing?.date || today);
   const [vatRate, setVatRate] = useState<number | null>(editing ? (editing.vatRate ?? null) : intent.category === "Maaş" ? null : vatEnabled ? defaultVatRate : null);
   const [description, setDescription] = useState(editing?.description && editing.description !== "Açıklama eklenmedi" ? editing.description : intent.installment?.description || "");
-  const [payee, setPayee] = useState(!isIn ? editing?.customerName || "" : "");
-  const [costJobId, setCostJobId] = useState(() => (!isIn ? jobByQuote(editing?.quoteId, editing?.quoteCode)?.job.id || "" : ""));
+  const [payee, setPayee] = useState(!isIn ? editing?.customerName || intent.installment?.customerName || "" : "");
+  const [costJobId, setCostJobId] = useState(() => (!isIn ? jobByQuote(editing?.quoteId || intent.installment?.quoteId, editing?.quoteCode || intent.installment?.quoteCode)?.job.id || "" : ""));
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [attempted, setAttempted] = useState(false);
@@ -78,6 +78,7 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
     if (isIn && target.type === "none" && category !== "Diğer gelir") { showToast("Müşteri, iş veya diğer gelir seçin."); setStep(1); return; }
     if (!isIn && !category && !isRefund) { showToast("Gider kategorisini seçin."); setStep(1); return; }
     if (!Number.isFinite(amount) || amount <= 0) { showToast("Tutar sıfırdan büyük olmalıdır."); setStep(2); return; }
+    if (installmentLimit != null && amount > installmentLimit) { showToast("Tutar bu taksitin kalan borcunu aşmamalıdır (" + tl(installmentLimit) + ")."); setStep(2); return; }
     if (!date) { showToast("Tarih seçin."); setStep(2); return; }
     if (isLocked(date, lockedUntil) || (editing && isLocked(editing.date, lockedUntil))) { showToast("Bu tarih kapanmış döneme ait (" + lockedUntil.split("-").reverse().join(".") + " ve öncesi). Ayarlar'dan dönem kilidini açabilirsiniz."); return; }
     if (newCheque && !chequeDue) { showToast("Çek/senet vade tarihini girin."); setStep(2); return; }
@@ -95,6 +96,7 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
     const costJob = !isIn && !isRefund && costJobId ? jobs.find((j) => j.job.id === costJobId) : undefined;
     const refundJob = isRefund ? selectedJob : undefined;
     const job = isIn ? selectedJob : costJob || refundJob;
+    const installment = intent.installment;
     const party = !isIn && !isRefund ? liveParties.find((p) => p.id === partyId) : undefined;
     const chequeId = editing?.chequeId || (newCheque ? crypto.randomUUID() : "");
     const outCheque = newCheque && !isIn;
@@ -109,10 +111,10 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
       vatRate: vatEnabled || (editing && editing.vatRate != null) ? vatRate : null,
       description: description.trim() || (isIn ? (selectedJob ? selectedJob.job.orderCode + " tahsilatı" : "Gelir") : isRefund ? "Müşteriye iade" : category || "Gider"),
       category: isIn ? category || (selectedJob ? "Tahsilat" : "Diğer gelir") : isRefund ? "Müşteriye iade" : category || "Diğer gider",
-      customerName: isIn || isRefund ? customerName : party ? party.name : payee.trim(),
-      customerId: isIn || isRefund ? customerId : "",
-      quoteId: job ? job.job.id : "",
-      quoteCode: job ? job.job.orderCode : "",
+      customerName: installment ? installment.customerName : isIn || isRefund ? customerName : party ? party.name : payee.trim(),
+      customerId: installment ? installment.customerId || customerId : isIn || isRefund ? customerId : "",
+      quoteId: installment ? installment.quoteId || "" : job ? job.job.id : "",
+      quoteCode: installment ? installment.quoteCode || "" : job ? job.job.orderCode : "",
       installmentId: intent.installment?.id || editing?.installmentId || "",
       attachmentPath,
       dueDate: outCheque ? chequeDue : editing?.dueDate || "",
@@ -134,11 +136,11 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
   };
 
   const steps = isIn ? ["Kimden?", "Ne kadar?", "Not / belge"] : ["Ne için?", "Ne kadar?", "Not / belge"];
-  const canNext = step === 1 ? (isIn ? target.type !== "none" || category === "Diğer gelir" : Boolean(category) || isRefund) : step === 2 ? Number.isFinite(amount) && amount > 0 : true;
+  const canNext = step === 1 ? (isIn ? target.type !== "none" || category === "Diğer gelir" : Boolean(category) || isRefund) : step === 2 ? Number.isFinite(amount) && amount > 0 && (installmentLimit == null || amount <= installmentLimit) : true;
 
   const next = () => {
     setAttempted(true);
-    if (!canNext) { showToast(step === 2 ? "Geçerli bir tutar girin." : isIn ? "Müşteri, iş veya diğer gelir seçin." : "Gider kategorisini seçin."); return; }
+    if (!canNext) { showToast(step === 2 ? installmentLimit != null && amount > installmentLimit ? "Tutar taksitin kalan borcunu aşmamalıdır." : "Geçerli bir tutar girin." : isIn ? "Müşteri, iş veya diğer gelir seçin." : "Gider kategorisini seçin."); return; }
     setAttempted(false); setStep(step+1);
   };
   const footer = (
@@ -220,7 +222,8 @@ export function MoneyDialog({ intent, jobs, customers, accounts, defaultAccountI
         <div className="fx-stack">
           {(selectedJob || customerName || category) && <div className="fx-context">{isIn ? <ArrowDownLeft className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />}<span>{selectedJob ? selectedJob.job.customerName + " • " + selectedJob.job.orderCode + " (kalan " + tl(selectedJob.remaining) + ")" : customerName || category}</span></div>}
           <MoneyAmountInput value={amountText} onChange={setAmountText} autoFocus attempted={attempted} />
-          {isIn && selectedJob && selectedJob.remaining > 0 && !editing && (
+          {installmentLimit != null && <p className={"fx-hint" + (amount > installmentLimit ? " is-warn" : "")}>Taksitin ödenebilir kalan tutarı: <b>{tl(installmentLimit)}</b></p>}
+          {isIn && selectedJob && selectedJob.remaining > 0 && !editing && installmentLimit == null && (
             <div className="fx-chips">
               <button type="button" onClick={() => setAmountText(formatMoneyEntry(selectedJob.remaining))}>Kalanın tamamı</button>
               <button type="button" onClick={() => setAmountText(formatMoneyEntry(round2(selectedJob.remaining / 2)))}>Yarısı</button>

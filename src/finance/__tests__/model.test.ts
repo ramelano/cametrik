@@ -39,8 +39,24 @@ describe("computeReceivables", () => {
     const q1 = r.jobs.find((s) => s.job.id === "q1")!;
     expect(q1.remaining).toBe(100000);
     expect(q1.cost).toBe(40000);
-    expect(q1.profit).toBe(60000);
+    expect(q1.recordedMargin).toBe(60000);
     expect(r.balances.get("ali yılmaz")!.remaining).toBe(150000);
+  });
+  it("keeps gross receivables intact while using net sale, accrued glass and actual recorded expenses for partial margin", () => {
+    const job = {...jobs[0], total:1200, saleExVat:1000};
+    const ledger = [
+      e({id:"glass-paid",kind:"expense",amount:120,quoteId:job.id}),
+      e({id:"other",kind:"expense",amount:120,vatRate:20,quoteId:job.id}),
+      e({id:"unknown-vat",kind:"expense",amount:50,quoteCode:job.orderCode}),
+      e({id:"not-realized",kind:"expense",amount:500,quoteId:job.id,dueDate:"2027-01-01"}),
+      e({kind:"income",amount:600,quoteId:job.id}),
+    ];
+    const accrued = [{quoteId:job.id,cost:200,paymentEntryIds:["glass-paid"]}];
+    const result = computeReceivables([job],ledger,customers,accrued).jobs[0];
+    expect(result).toMatchObject({total:1200,collected:600,remaining:600,saleExVat:1000,cost:350,recordedMargin:650,recordedCostCount:3});
+    expect(computeReceivables([job],ledger.filter(row => row.id!=="glass-paid"),customers,accrued).jobs[0].recordedMargin).toBe(650);
+    expect(computeReceivables([job],[],customers).jobs[0].recordedCostCount).toBe(0);
+    expect(computeReceivables([job],ledger,customers,[{quoteId:job.id,cost:0,paymentEntryIds:["glass-paid"],unknownCost:true}]).jobs[0].unknownGlassCostCount).toBe(1);
   });
   it("shows advances for customers without approved jobs instead of hiding them (issue 4)", () => {
     const r = computeReceivables(jobs, [e({ amount: 5000, customerName: "Yeni Müşteri" })], customers);

@@ -14,6 +14,9 @@ import {
   calcGlassOrderCost,
   compactTl,
   duplicateGlassOrder,
+  distinctSupplierPrices,
+  updateSupplierPriceGroup,
+  supplierPriceProblem,
   emptyGlassLine,
   formatTl,
   glassSupplierOrderReady,
@@ -23,6 +26,7 @@ import {
   glassLinesAreBlank,
   glassWhatsAppUrl,
   jobGlassProfit,
+  hasRecordedGlassCost,
   lineM2,
   nextGlassOrderCode,
   normalizeGlassOrder,
@@ -42,7 +46,7 @@ import { sharePreparedFile, type PreparedShareResult } from "../lib/prepared-fil
 import { downloadPdfFile } from "../lib/glass-order-pdf";
 
 type CustomerLike = { id: string; name: string; phone?: string; address?: string; addresses?: string[] };
-type QuoteLike = { id: string; orderCode?: string; customerName?: string; customerPhone?: string; customerAddress?: string; projectTitle?: string; status?: string; items?: QuoteGlassItem[]; salePrice?: number };
+type QuoteLike = { id: string; orderCode?: string; customerName?: string; customerPhone?: string; customerAddress?: string; projectTitle?: string; status?: string; items?: QuoteGlassItem[]; salePrice?: number; saleExVat?: number };
 
 type Props = {
   companyName: string;
@@ -86,7 +90,7 @@ function newOrder(existing: GlassOrder[], workshop: WorkshopSettings): GlassOrde
 
 export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, showToast, accounts, today, lockedUntil, confirm }: Props) {
   const liveOrders = orders.filter((row) => !row.isDeleted);
-  const livePrices = prices.filter((row) => !row.isDeleted);
+  const livePrices = distinctSupplierPrices(prices);
   const [view, setView] = useState<"orders" | "prices" | "debt">("orders");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [debtTab, setDebtTab] = useState<"pending" | "issued">("issued");
@@ -114,6 +118,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   const payable = supplierPayableTotal(liveOrders, livePrices, payments);
   const pendingOrders = liveOrders.filter(order => order.orderStatus === "draft");
   const issuedOrders = liveOrders.filter(order => order.orderStatus !== "draft");
+  const unresolvedIssued = issuedOrders.filter(order => !hasRecordedGlassCost(order, livePrices)).length;
   const openDebtReview = (id: string) => { setView("debt"); setEditingId(id); setApprovedFingerprint(null); };
   const switchView = (next: "orders" | "prices" | "debt") => {
     setEditingId(null); setView(next); setPayOrderId(""); setPriceDraft(null);
@@ -123,7 +128,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   const savePrice = () => {
     if (!priceDraft) return;
     const row = {...priceDraft, updatedAt: new Date().toISOString()};
-    onPrices(prices.some(item => item.id === row.id) ? prices.map(item => item.id === row.id ? row : item) : [...prices, row]);
+    onPrices(updateSupplierPriceGroup(prices, row));
     setPriceDraft(null);
   };
 
@@ -150,7 +155,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   const markOrdered = (order: GlassOrder) => {
     if (!glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce üretim ölçülerini onaylayın."); return; }
     const cost = calcGlassOrderCost(order, livePrices);
-    const needsExplicitPrice = order.unitPriceOverride == null && (order.lines.some(l=>!livePrices.some(p=>p.glassColor===l.glassColor && p.glassFeature===l.glassFeature && p.pricePerM2>0)) || new Set(order.lines.map(l=>l.glassColor+"|"+l.glassFeature)).size>1);
+    const needsExplicitPrice = supplierPriceProblem(order, livePrices) !== null;
     if (needsExplicitPrice || !(cost.unitPrice > 0) || !(cost.payable > 0)) {
       showToast("Camcıya ödenecek gerçek birim m² fiyatını girin; fiyat tahmini ile borç oluşturulmaz.");
       const field = document.getElementById("glass-unit-price");
@@ -191,6 +196,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   // The dedicated document is outside the application's .no-print ancestor.
   const printNow = async (order: GlassOrder) => {
     if (!glassOrderCanIssue(order, approvedFingerprint)) { showToast("Önce geçerli ölçüleri kontrol edip onaylayın."); return; }
+    if (includeSupplierCost && supplierPriceProblem(order, livePrices)) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
     const target = window.open("", "_blank");
     if (!target) { showToast("Yazdırma penceresi engellendi. Açılır pencerelere izin verin veya PDF indirin."); return; }
     target.opener = null;
@@ -216,6 +222,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   // Prepare once; the next tap shares the exact file synchronously, or downloads it.
   const preparePdf = async (order: GlassOrder) => {
     if (!glassOrderCanIssue(order, approvedFingerprint) || pdfBusy) return;
+    if (includeSupplierCost && supplierPriceProblem(order, livePrices)) { showToast("Maliyetli belge için önce doğru m² fiyatını girin."); return; }
     setPdfBusy(true);
     try {
       const pdf = await buildPdf(order);
@@ -274,7 +281,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
               <strong className="glass-money">{formatTl(row.pricePerM2)} / m²</strong>
               <div className="flex flex-wrap gap-2">
                 <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold" disabled={!!priceDraft} onClick={()=>setPriceDraft({...row})} aria-label={row.label + " fiyatını düzenle"}>Düzenle</button>
-                <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-rose-300" disabled={!!priceDraft} onClick={()=>confirm({title:"Fiyat kaydını sil",message:row.label+" fiyat listesinde artık görünmeyecek. Devam edilsin mi?",confirmLabel:"Fiyatı sil",onConfirm:()=>onPrices(prices.map(item=>item.id===row.id?{...item,isDeleted:true,updatedAt:new Date().toISOString()}:item))})} aria-label={row.label + " fiyatını sil"}><Trash2 className="w-4 h-4" aria-hidden="true" /></button>
+                <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-rose-300" disabled={!!priceDraft} onClick={()=>confirm({title:"Fiyat kaydını sil",message:row.label+" fiyat listesinde artık görünmeyecek. Devam edilsin mi?",confirmLabel:"Fiyatı sil",onConfirm:()=>onPrices(updateSupplierPriceGroup(prices,{...row,isDeleted:true,updatedAt:new Date().toISOString()}))})} aria-label={row.label + " fiyatını sil"}><Trash2 className="w-4 h-4" aria-hidden="true" /></button>
               </div>
             </li>)}
           </ul>
@@ -284,7 +291,8 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
 
       {view === "debt" && !editing && (
         <div className="space-y-3">
-          <div className="glass-debt-summary"><span>Açık camcı borcu</span><strong className="glass-money">{formatTl(payable)}</strong></div>
+          <div className="glass-debt-summary"><span>{unresolvedIssued ? "Doğrulanmış açık camcı borcu" : "Açık camcı borcu"}</span><strong className="glass-money">{formatTl(payable)}</strong></div>
+          {unresolvedIssued > 0 && <p role="alert" className="ml-field-error">{unresolvedIssued} eski siparişin fiyatı doğrulanmamış; tutarı toplam borca dahil edilmedi.</p>}
           <nav className="glass-module-nav" aria-label="Camcı borç bölümleri">
             <button type="button" className={debtTab === "pending" ? "is-active" : ""} aria-pressed={debtTab === "pending"} onClick={()=>{setDebtTab("pending");setPayOrderId("");}}>Onay bekleyen ({pendingOrders.length})</button>
             <button type="button" className={debtTab === "issued" ? "is-active" : ""} aria-pressed={debtTab === "issued"} onClick={()=>{setDebtTab("issued");setPayOrderId("");}}>Verilen siparişler ({issuedOrders.length})</button>
@@ -305,7 +313,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                   <div className="text-xs text-slate-400">{order.projectTitle || order.quoteCode || "Bağımsız iş"} · {cost.totalQty} adet</div>
                   <div className="text-xs font-bold mt-1">{glassSupplierOrderReady(order) ? "Ölçü onayı gerekli" : "Eksik / hatalı ölçü var"}</div>
                 </div>
-                <div className="text-right min-w-0"><div className="text-xs text-slate-400">Taslak tutarı</div><div className="glass-money text-sm font-black">{formatTl(cost.payable)}</div></div>
+                <div className="text-right min-w-0"><div className="text-xs text-slate-400">Taslak tutarı</div><div className="glass-money text-sm font-black">{supplierPriceProblem(order, livePrices) ? "Fiyat gerekli" : formatTl(cost.payable)}</div></div>
                 <button type="button" className="glass-pending-action rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950" onClick={() => openDebtReview(order.id)}>İncele ve siparişi onayla</button>
               </article>;
             })}
@@ -315,29 +323,31 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-sm text-slate-400">Sipariş verildi olarak işaretlenen cam işleri burada cari borç olarak görünür.</div>
           ) : issuedOrders.map((order) => {
             const balance = orderBalance(order, livePrices, payments);
-            const profit = jobGlassProfit(order, livePrices);
+            const priceUnknown = !hasRecordedGlassCost(order, livePrices);
+            const linkedQuote = quotes.find(q => String(q.id) === String(order.quoteId));
+            const profit = jobGlassProfit(order, livePrices, linkedQuote?.saleExVat);
             return (
               <div key={order.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-extrabold text-sky-300">{order.orderCode}</div>
                     <div className="text-sm font-bold text-white truncate">{order.customerName || order.jobName || "İsimsiz iş"}</div>
-                    <div className="text-[11px] text-slate-400">{GLASS_ORDER_STATUS_LABELS[order.orderStatus]} • {GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]}</div>
+                    <div className="text-[11px] text-slate-400">{GLASS_ORDER_STATUS_LABELS[order.orderStatus]} • {priceUnknown ? "Fiyat doğrulanmalı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]}</div>
                   </div>
                   <div className="text-right min-w-0">
-                    <div className="glass-money text-sm font-black text-amber-300">Kalan {formatTl(balance.remaining)}</div>
-                    <div className="glass-money text-[11px] text-slate-400">Ödenen {formatTl(balance.paid)} / {formatTl(balance.payable)}</div>
+                    <div className="glass-money text-sm font-black text-amber-300">{priceUnknown ? "Kalan tutar için fiyat gerekli" : "Kalan " + formatTl(balance.remaining)}</div>
+                    <div className="glass-money text-[11px] text-slate-400">Ödenen {formatTl(balance.paid)} / {priceUnknown ? "Fiyat gerekli" : formatTl(balance.payable)}</div>
                   </div>
                 </div>
-                <details className="glass-detail"><summary>Maliyet ve kâr ayrıntısı</summary><div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Cam maliyeti</div><div className="glass-money font-bold text-white">{compactTl(profit.cost)}</div></div>
-                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Satış</div><div className="glass-money font-bold text-white">{compactTl(profit.sale)}</div></div>
-                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Net kâr</div><div className="glass-money font-bold text-emerald-300">{compactTl(profit.net)}</div></div>
-                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Marj</div><div className="glass-money font-bold text-emerald-300">%{profit.marginPct.toLocaleString("tr-TR")}</div></div>
-                </div></details>
+                <details className="glass-detail"><summary>Cam maliyeti ve satış farkı</summary><div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Cam maliyeti {profit.vatBasisKnown ? "(KDV hariç)" : "(ödenecek)"}</div><div className="glass-money font-bold text-white">{priceUnknown ? "Fiyat gerekli" : compactTl(profit.cost)}</div></div>
+                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Satış {profit.vatBasisKnown ? "(KDV hariç)" : "(KDV bilgisi yok)"}</div><div className="glass-money font-bold text-white">{compactTl(profit.sale)}</div></div>
+                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Cam sonrası fark</div><div className={`glass-money font-bold ${profit.margin >= 0 ? "text-emerald-300" : "text-rose-300"}`}>{priceUnknown ? "Hesaplanmadı" : compactTl(profit.margin)}</div></div>
+                  <div className="rounded-xl bg-slate-950 p-2 min-w-0"><div className="text-slate-500">Fark oranı</div><div className="glass-money font-bold">{priceUnknown || profit.marginPct == null ? "—" : "%" + profit.marginPct.toLocaleString("tr-TR")}</div></div>
+                </div><p className="text-xs text-slate-400 mt-2">Yalnızca bu cam siparişinin maliyeti düşülür; diğer maliyetler ve vergi yükü dahil değildir. Net kâr değildir. Kayıtlı alış fiyatı yoksa fark hesaplanmaz.</p></details>
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-2">
-                    <button type="button" className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950" onClick={() => { setPayOrderId(order.id); setPayAmount(""); setPayAccount(""); setPayAttempt(false); }}>Ödeme kaydet</button>
+                    <button type="button" className="rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950" disabled={priceUnknown} onClick={() => { setPayOrderId(order.id); setPayAmount(""); setPayAccount(""); setPayAttempt(false); }}>Ödeme kaydet</button>
                     <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-white" onClick={() => openDebtReview(order.id)}>Siparişi aç</button>
                   </div>
                   {payOrderId === order.id && <div className="space-y-2 rounded-xl border border-slate-700 p-3">
@@ -360,7 +370,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                       if (!payAccount) { showToast("Muhasebeye işlenecek hesabı veya sadece borç düşme seçeneğini seçin."); return; }
                       const account = accounts.find(a=>a.id===payAccount);
                       if (payAccount!=="already" && !account) { showToast("Geçerli bir hesap seçin."); return; }
-                      if (account && isLocked(today,lockedUntil)) { showToast("Bu tarih kapanmış döneme ait; ödeme kaydedilmedi."); return; }
+                      if (isLocked(today,lockedUntil)) { showToast("Bu tarih kapanmış döneme ait; ödeme kaydedilmedi."); return; }
                       const payment:GlassOrderPayment = {id:crypto.randomUUID(),orderId:order.id,amount,paidAt:today,method:account?.type==="bank"?"Havale/EFT":account?.type==="cash"?"Nakit":"Belirtilmemiş",note:glassPaymentAccountNote(account?.id||""),updatedAt:new Date().toISOString()};
                       confirm({title:"Camcı ödemesini kaydet",message:formatTl(amount)+(account?" • "+account.name+" hesabından düşülecek; cam borcu da azalacak.":" • Yalnızca cam borcu azalacak. Muhasebeye ikinci bir hareket eklenmeyecek."),confirmLabel:"Ödemeyi kaydet",onConfirm:()=>{
                         onPayments([payment,...payments]); setPayOrderId(""); setPayAmount(""); setPayAccount(""); setPayAttempt(false); showToast(account?"Camcı ödemesi kaydedildi; kasa/banka ve cam borcu güncellendi.":"Camcı ödemesi kaydedildi; cam borcu güncellendi.");
@@ -368,10 +378,10 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                     }}>Ödemeyi onayla</button>
                     <button type="button" className="ml-2 text-xs font-bold" onClick={()=>setPayOrderId("")}>Vazgeç</button>
                   </div>}
-                  {payments.some(p=>p.orderId===order.id&&!p.isDeleted) && <details className="glass-detail"><summary>Ödeme geçmişi ({payments.filter(p=>p.orderId===order.id&&!p.isDeleted).length})</summary>{payments.filter(p=>p.orderId===order.id&&!p.isDeleted).map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-slate-700 pt-2"><span>{p.paidAt} · {formatTl(p.amount)} · {glassPaymentAccountId(p)?"Muhasebeye bağlı":"Cam borcu kaydı"}</span>{glassPaymentAccountId(p)&&<button type="button" className="text-rose-300 font-bold" onClick={()=>{
+                  {payments.some(p=>p.orderId===order.id&&!p.isDeleted) && <details className="glass-detail"><summary>Ödeme geçmişi ({payments.filter(p=>p.orderId===order.id&&!p.isDeleted).length})</summary>{payments.filter(p=>p.orderId===order.id&&!p.isDeleted).map(p=><div key={p.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-slate-700 pt-2"><span>{p.paidAt} · {formatTl(p.amount)} · {glassPaymentAccountId(p)?"Muhasebeye bağlı":"Cam borcu kaydı"}</span><button type="button" className="text-rose-300 font-bold" disabled={isLocked(p.paidAt,lockedUntil)} title={isLocked(p.paidAt,lockedUntil) ? "Kapanmış dönem" : undefined} onClick={()=>{
                     if(isLocked(p.paidAt,lockedUntil)){showToast("Bu ödeme kapanmış döneme ait; silinemez.");return;}
-                    confirm({title:"Camcı ödemesini geri al",message:"Bu ödeme kaydı iptal edilecek; camcı borcu ve kasa bakiyesi yeniden hesaplanacak.",confirmLabel:"Ödemeyi geri al",onConfirm:()=>{onPayments(payments.map(x=>x.id===p.id?{...x,isDeleted:true,updatedAt:new Date().toISOString()}:x));showToast("Camcı ödemesi geri alındı; bakiyeler güncellendi.");}});
-                  }}>Geri al</button>}</div>)}</details>}
+                    confirm({title:"Camcı ödemesini geri al",message:glassPaymentAccountId(p)?"Bu ödeme kaydı iptal edilecek; camcı borcu ve kasa bakiyesi yeniden hesaplanacak.":"Bu ödeme kaydı iptal edilecek; yalnız camcı borcu yeniden hesaplanacak. Muhasebe hareketi değişmeyecek.",confirmLabel:"Ödemeyi geri al",onConfirm:()=>{onPayments(payments.map(x=>x.id===p.id?{...x,isDeleted:true,updatedAt:new Date().toISOString()}:x));showToast("Camcı ödemesi geri alındı; bakiyeler güncellendi.");}});
+                  }}>Geri al</button></div>)}</details>}
                 </div>
               </div>
             );
@@ -398,13 +408,13 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
                         <div className="text-[11px] text-slate-400 truncate">{order.projectTitle || order.quoteCode || "Proje bağlanmadı"}{order.deliveryDate ? " · Teslim: " + order.deliveryDate : ""}</div>
                       </div>
                       <div className="text-right min-w-0">
-                        <div className="glass-money text-sm font-black text-white">{compactTl(cost.payable)}</div>
+                        <div className="glass-money text-sm font-black text-white">{supplierPriceProblem(order, livePrices) ? "Fiyat gerekli" : compactTl(cost.payable)}</div>
                         <div className="text-[11px] text-slate-400">{cost.totalM2.toFixed(2)} m² • {cost.totalQty} adet</div>
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
                       <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-200">{GLASS_ORDER_STATUS_LABELS[order.orderStatus]}</span>
-                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-200">{order.orderStatus === "draft" ? "Onay bekliyor · borç değil" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]}</span>
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-200">{order.orderStatus === "draft" ? "Onay bekliyor · borç değil" : !hasRecordedGlassCost(order, livePrices) ? "Fiyat doğrulanmalı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]}</span>
                     </div>
                   </button>
                 );
@@ -496,7 +506,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
 }) {
   const cost = calcGlassOrderCost(order, prices);
   const balance = orderBalance(order, prices, payments);
-  const profit = jobGlassProfit(order, prices);
+  const profit = jobGlassProfit(order, prices, quotes.find(q => String(q.id) === String(order.quoteId))?.saleExVat);
   const measuresValid = glassSupplierOrderReady(order);
   const lineMeasureProps = (line: GlassOrder["lines"][number], field: "widthMm" | "heightMm" | "quantity", surface: string) => {
     const message = glassLineFieldErrors(line)[field];
@@ -595,8 +605,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
       </div>
 
       {linkedQuote && <GlassMeasurementGuide items={linkedQuote.items} allowanceMm={workshop.cutAllowanceMm} />}
-      {order.unitPriceOverride == null && order.lines.some(line => !prices.some(price => !price.isDeleted && price.glassColor === line.glassColor && price.glassFeature === line.glassFeature)) &&
-        <p className="ml-field-error">Bazı camların tam özelliği için fiyat kaydı yok. Maliyet tahminini kullanmadan önce uygun m² fiyatını doğrulayın; cam özelliği fiyat listesine uydurulmaz.</p>}
+      {supplierPriceProblem(order, prices) && <p className="ml-field-error" role="alert">{supplierPriceProblem(order, prices) === "conflict" ? "Aynı cam özelliğinde birden fazla farklı fiyat var." : supplierPriceProblem(order, prices) === "mixed" ? "Birden fazla cam özelliği var; tek bir fiyat otomatik seçilemez." : "Camın tam özelliğine ait pozitif fiyat kaydı yok."} Uygun m² fiyatını doğrulayıp girin; tahmini veya başka camın fiyatı kullanılmaz.</p>}
       {linkedQuote && <p className="text-xs text-slate-400">Yukarıdaki değerler teklif tahminidir. Aşağıdaki cam sipariş satırları gerçek üretici ölçüsüne göre düzenlenebilir; belge yalnızca aşağıdaki satırları kullanır.</p>}
       <div className="glass-line-cards">
         {order.lines.map((line, index) => (
@@ -652,17 +661,18 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM ADET</div><div className="glass-money font-black text-white">{cost.totalQty}</div></div>
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM M2</div><div className="glass-money font-black text-white">{cost.totalM2.toFixed(2)}</div></div>
         <label className="rounded-xl bg-slate-950 p-3 min-w-0 text-[11px] text-slate-500">Birim m² fiyat
-          <input id="glass-unit-price" aria-invalid={reviewAttempt && !(cost.unitPrice>0)} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? cost.unitPrice} onChange={(e) => {e.currentTarget.removeAttribute("aria-invalid"); onChange({ ...order, unitPriceOverride: e.target.value === "" ? null : Number(e.target.value) });}} />
+          <input id="glass-unit-price" aria-invalid={reviewAttempt && !(cost.unitPrice>0)} className={inputClass + " mt-1"} type="number" value={order.unitPriceOverride ?? (order.orderStatus !== "draft" || supplierPriceProblem(order, prices) ? "" : cost.unitPrice)} onChange={(e) => {e.currentTarget.removeAttribute("aria-invalid"); onChange({ ...order, unitPriceOverride: e.target.value === "" ? null : Number(e.target.value) });}} />
         </label>
-        <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">Camcıya ödenecek</div><div className="glass-money font-black text-amber-300">{formatTl(cost.payable)}</div></div>
+        <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">Camcıya ödenecek</div><div className="glass-money font-black text-amber-300">{(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</div></div>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
         <label className="inline-flex items-center gap-2 text-xs text-slate-300"><input type="checkbox" checked={order.vatEnabled} onChange={(e) => onChange({ ...order, vatEnabled: e.target.checked })} /> Cama KDV ekle (%{order.vatRate})</label>
 
 
-        <span className="text-xs text-slate-400">Ödeme: {order.orderStatus === "draft" ? "Henüz borç oluşmadı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]} • Net kâr {formatTl(profit.net)} • Marj %{profit.marginPct}</span>
+        <span className="text-xs text-slate-400">Ödeme: {order.orderStatus === "draft" ? "Henüz borç oluşmadı" : !hasRecordedGlassCost(order, prices) ? "Fiyat doğrulanmalı" : GLASS_PAYMENT_STATUS_LABELS[balance.paymentStatus]} • {!profit.costKnown ? "Cam sonrası fark hesaplanmadı" : "Cam sonrası fark " + formatTl(profit.margin)} • {profit.vatBasisKnown ? "KDV hariç" : "Satış KDV bilgisi yok"}</span>
       </div>
+      <p className="text-xs text-slate-400">Cam sonrası fark, satıştan yalnızca bu cam siparişinin maliyetini düşer; işin tüm giderlerini ve vergi yükünü kapsamaz. Net kâr değildir.</p>
       <section className="glass-workflow" aria-label="Cam siparişini onayla ve gönder">
         <h3 className="text-base font-extrabold">Onay ve gönderim</h3>
         <section id="glass-measure-review" tabIndex={-1} className="ml-measure-review" data-approved={approved} data-invalid={reviewAttempt && !documentReady} aria-label="Üretim öncesi ölçü onayı">
@@ -694,7 +704,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         <div className="glass-order-confirmation">
           <strong className="text-sm">{order.orderStatus==="draft"?"Taslak kaydedildi · borç henüz oluşmadı":"Sipariş verildi · borç muhasebe özetinde"}</strong>
           <p className="text-xs text-slate-400">{order.orderStatus === "draft" ? "PDF paylaşımı borç oluşturmaz. Camcıya gerçekten sipariş verdiğinizde aşağıdaki düğmeyi kullanın." : "Sipariş kaydı ön muhasebe ve ana ekranla eşleşir. Ödemeleri Camcı Borç bölümünden takip edin."}</p>
-          {order.orderStatus==="draft" && <button type="button" onClick={()=>requireReview(onMarkOrdered)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {formatTl(cost.payable)}</button>}
+          {order.orderStatus==="draft" && <button type="button" onClick={()=>requireReview(onMarkOrdered)} className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-bold text-slate-950">Cam siparişi verildi · {(order.orderStatus !== "draft" ? !hasRecordedGlassCost(order, prices) : supplierPriceProblem(order, prices)) ? "Fiyat gerekli" : formatTl(cost.payable)}</button>}
           {order.orderStatus!=="draft" && <button type="button" onClick={onOpenDebt} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Camcı Borç ve ödemeleri aç</button>}
           {order.orderStatus!=="draft" && <button type="button" onClick={onReturnDraft} className="text-xs font-bold text-rose-300">Yanlış işaretlendi / sipariş iptal edildi</button>}
         </div>

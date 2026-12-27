@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcQuoteTotals } from "../pricing";
+import { calcQuoteTotals, quoteSaleAmounts } from "../pricing";
 
 describe("calcQuoteTotals", () => {
   it("computes area, discount and VAT", () => {
@@ -16,6 +16,13 @@ describe("calcQuoteTotals", () => {
     expect(calcQuoteTotals([]).grandTotal).toBe(0);
   });
   it("defaults VAT rate to 20 when missing", () => {
-    expect(calcQuoteTotals([{ widthCm: 100, heightCm: 100, unitPrice: 1000 }], 0, true, 0).vatAmount).toBe(200);
+    expect(calcQuoteTotals([{ widthCm: 100, heightCm: 100, unitPrice: 1000 }], 0, true).vatAmount).toBe(200);
+  });
+  it("preserves explicit zero VAT and saved historical rates, before/after discount", () => {
+    const items = [{ widthCm: 100, heightCm: 100, unitPrice: 1000 }];
+    expect(calcQuoteTotals(items, 0, true, 0).vatAmount).toBe(0);
+    expect(quoteSaleAmounts({ items, discountPercent: 10, vatIncluded: true, vatRate: 8 }, 20)).toEqual({ grossSales: 972, netSales: 900, vatAmount: 72 });
+    expect(quoteSaleAmounts({ items, vatIncluded: true, vatRate: 0 }, 20)).toEqual({ grossSales: 1000, netSales: 1000, vatAmount: 0 });
+    expect(quoteSaleAmounts({ items, vatIncluded: true }, 10)).toEqual({ grossSales: 1100, netSales: 1000, vatAmount: 100 });
   });
 });
