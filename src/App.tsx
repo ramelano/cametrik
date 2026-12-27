@@ -162,7 +162,7 @@ import {
   DatabaseBackup,
   WalletCards,
   Menu,
-  PanelLeftClose, PanelLeftOpen,
+  PanelLeftClose, PanelLeftOpen, LayoutDashboard,
   ArrowLeft,
   BarChart3,
   CalendarDays,
@@ -1965,7 +1965,6 @@ export default function App() {
   const [memberTab, setMemberTab] = useState("studio");
   const [mobileMemberMenuOpen, setMobileMemberMenuOpen] = useState(false);
   const memberDesktopNav = useDesktopNavigation("member");
-  const memberMenuButtonRef = useRef<HTMLButtonElement>(null);
   const [toastMsg, setToastMsg] = useState("");
   const [toastTone, setToastTone] = useState<NoticeTone>("info");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -3769,14 +3768,13 @@ export default function App() {
       {/* VIEW 2: ÜYE ÇALIŞMA ALANI (TEKLİF & 3D CAD STÜDYOSU)                 */}
       {/* ==================================================================== */}
       {viewMode === "member" && (
-        <div data-member-tab={memberTab} className={`no-print flex-1 flex flex-col justify-between member-mobile-shell ${memberDesktopNav.hidden ? "desktop-nav-hidden" : ""} member-theme-${normalizeMemberTheme(firmSettings.memberTheme)} member-accent-${firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID}`}>
+        <div data-member-tab={memberTab} className={`no-print flex-1 flex flex-col justify-between member-mobile-shell ${memberDesktopNav.collapsed ? "desktop-icon-rail" : ""} member-theme-${normalizeMemberTheme(firmSettings.memberTheme)} member-accent-${firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID}`}>
           <div>
             {adminSupportFirm && <div className="admin-support-banner"><strong>Admin Teknik Destek Modu — {adminSupportFirm.companyName}</strong><span>Bu oturum yönetici desteği için açıldı.</span><button type="button" onClick={() => { setAdminSupportFirm(null); setTenantCloudReady(false); navigateRoute({ viewMode: "admin", overlay: null }); }}>Kontrol Kulesine Dön</button></div>}
             <a className="ml-skip" href="#member-content" onClick={e => { e.preventDefault(); document.getElementById("member-content")?.focus(); }}>İçeriğe geç</a>
             <header className="member-header max-w-[1440px] mx-auto px-3 sm:px-6 pt-4">
               <div className="member-header-card lg-glass lg-nav lg-refract bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
                 <div className="member-brand flex items-center gap-3 min-w-0">
-                  <button type="button" ref={memberMenuButtonRef} className="member-desktop-menu-toggle workspace-desktop-menu-toggle" onClick={memberDesktopNav.toggle} aria-label={memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"} title={memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"} aria-controls="member-workspace-nav" aria-expanded={!memberDesktopNav.hidden}>{memberDesktopNav.hidden ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}<span className="workspace-menu-text">{memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"}</span></button>
                   <div className="lg-mark w-11 h-11 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center overflow-hidden shadow-md shrink-0">
                     {firmSettings.logoUrl ? (
                       <img
@@ -3869,35 +3867,38 @@ export default function App() {
               <button type="button" className="member-mobile-dock-handle" onClick={() => mobileMemberMenuOpen ? closeOverlay() : navigateRoute({ viewMode: "member", overlay: "member-menu" })} aria-label={mobileMemberMenuOpen ? "Modül menüsünü kapat" : "Modül menüsünü aç"}>
                 <Menu className="w-5 h-5" />
               </button>
-              <nav className="member-mobile-dock-panel lg-refract" aria-label="Üye çalışma alanı modülleri" id="member-workspace-nav" inert={memberDesktopNav.isDesktop ? memberDesktopNav.hidden : !mobileMemberMenuOpen}>
+              <nav className="member-mobile-dock-panel lg-refract" aria-label="Üye çalışma alanı modülleri" id="member-workspace-nav" inert={!memberDesktopNav.isDesktop && !mobileMemberMenuOpen}>
                 <div className="member-sidebar-heading">
-                  <div><span>MARH-LAB</span><strong>Çalışma Alanı</strong></div>
-                  <button type="button" className="member-sidebar-close" onClick={() => { if (memberDesktopNav.isDesktop) { memberDesktopNav.toggle(); window.requestAnimationFrame(() => memberMenuButtonRef.current?.focus({ preventScroll: true })); } else closeOverlay(); }} aria-label={memberDesktopNav.isDesktop ? "Yan menüyü gizle" : "Menüyü kapat"} title={memberDesktopNav.isDesktop ? "Yan menüyü gizle" : "Menüyü kapat"}>{memberDesktopNav.isDesktop ? <PanelLeftClose size={19} /> : <X className="w-5 h-5" />}</button>
+                  <div className="member-sidebar-brand"><span className="member-sidebar-mark" aria-hidden="true">ML</span><div className="member-sidebar-copy"><span>MARH-LAB</span><strong>Çalışma Alanı</strong></div></div>
+                  <button type="button" className="member-sidebar-close" onClick={() => memberDesktopNav.isDesktop ? memberDesktopNav.toggle() : closeOverlay()} aria-label={memberDesktopNav.isDesktop ? (memberDesktopNav.collapsed ? "Menüyü genişlet" : "İkon rayına dön") : "Menüyü kapat"} title={memberDesktopNav.isDesktop ? (memberDesktopNav.collapsed ? "Menüyü genişlet" : "İkon rayına dön") : "Menüyü kapat"} aria-expanded={memberDesktopNav.isDesktop ? !memberDesktopNav.collapsed : undefined} aria-controls="member-workspace-nav">{memberDesktopNav.isDesktop ? (memberDesktopNav.collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />) : <X className="w-5 h-5" />}</button>
                 </div>
-                <button type="button" className="member-sidebar-new" onClick={() => resetForNewQuote()}><Plus className="w-4 h-4" /> Yeni Teklif</button>
+                <button type="button" className="member-sidebar-new" onClick={() => resetForNewQuote()} title="Yeni Teklif" aria-label="Yeni Teklif"><Plus className="w-4 h-4" aria-hidden="true" /><span>Yeni Teklif</span></button>
 
                 {[
-                  { tab: "home", label: "Özet", icon: Layers },
+                  { tab: "home", label: "Özet", icon: LayoutDashboard, group: "Çalışma" },
                   { tab: "studio", label: "Teklif & CAD", icon: Compass },
                   { tab: "pending", label: "Formlar", icon: FileText, count: pendingQuotes.length },
                   { tab: "archive", label: "Müşteriler", icon: Users },
-                  { tab: "accounting", label: "Ön Muhasebe", icon: WalletCards },
+                  { tab: "accounting", label: "Ön Muhasebe", icon: WalletCards, group: "İşletme" },
                   { tab: "glass", label: "Cam Siparişi", icon: Layers },
                   { tab: "stats", label: "Raporlar", icon: BarChart3 },
                   { tab: "calendar", label: "Planlama", icon: CalendarDays },
-                  { tab: "settings", label: "Ayarlar", icon: Settings },
-                 ].map(({ tab, label, icon: Icon, count }) => (
-                  <button key={tab} type="button" className={`member-mobile-dock-item ${(memberTab === tab || (tab === "pending" && memberTab === "approved")) ? "is-active" : ""}`} aria-current={(memberTab === tab || (tab === "pending" && memberTab === "approved")) ? "page" : undefined} onClick={() => navigateFromMobileDock(tab)}>
-                    <Icon className="w-4 h-4" />
-                    <span>{label}</span>
-                    {typeof count === "number" && <b>{count}</b>}
-                  </button>
+                  { tab: "settings", label: "Ayarlar", icon: Settings, group: "Hesap" },
+                 ].map(({ tab, label, icon: Icon, count, group }) => (
+                  <React.Fragment key={tab}>
+                    {group && <div className="member-sidebar-group">{group}</div>}
+                    <button type="button" className={`member-mobile-dock-item ${(memberTab === tab || (tab === "pending" && memberTab === "approved")) ? "is-active" : ""}`} title={typeof count === "number" && count > 0 ? label + " · " + count + " bekleyen teklif" : label} aria-label={typeof count === "number" && count > 0 ? label + ", " + count + " bekleyen teklif" : label} aria-current={(memberTab === tab || (tab === "pending" && memberTab === "approved")) ? "page" : undefined} onClick={() => navigateFromMobileDock(tab)}>
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                      <span className="member-nav-label">{label}</span>
+                      {typeof count === "number" && <b className={count > 0 ? "member-rail-count" : "member-rail-zero"} aria-hidden="true">{count > 0 ? formatTabBadge(count) : count}</b>}
+                    </button>
+                  </React.Fragment>
                 ))}
                 <button type="button" className="member-mobile-dock-back" onClick={() => navigateFromMobileDock("home")}>
                   <ArrowLeft className="w-4 h-4" />
                   <span>Geri</span>
                 </button>
-                <button type="button" className="member-mobile-dock-logout" onClick={() => navigateRoute({ overlay: "logout" })}>
+                <button type="button" className="member-mobile-dock-logout" onClick={() => navigateRoute({ overlay: "logout" })} title="Çıkış Yap" aria-label="Çıkış Yap">
                   <LogOut className="w-4 h-4" aria-hidden="true" />
                   <span>Çıkış Yap</span>
                 </button>

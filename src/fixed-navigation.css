@@ -5,7 +5,7 @@
 .lg-root .admin-shell { animation: none; overflow: clip; }
 @media screen and (min-width: 901px) {
   .lg-root .admin-shell {
-    --workspace-admin-rail: 252px;
+    --workspace-admin-rail: 240px;
     --workspace-admin-inset: 24px;
     --workspace-admin-gap: 24px;
     padding-inline-start: calc(var(--workspace-admin-inset) + var(--workspace-admin-rail) + var(--workspace-admin-gap));
@@ -13,8 +13,7 @@
     gap: 0;
     overflow: clip;
   }
-  .lg-root .admin-shell.desktop-nav-hidden { padding-inline-start: var(--workspace-admin-inset); }
-  .lg-root .admin-shell.desktop-nav-hidden .admin-sidebar { display:none; }
+  .lg-root .admin-shell.desktop-icon-rail { --workspace-admin-rail: 64px; --workspace-admin-gap: 16px; }
   .lg-root .admin-shell .admin-sidebar {
     position: fixed;
     inset: var(--workspace-admin-inset) auto var(--workspace-admin-inset) var(--workspace-admin-inset);
@@ -73,7 +72,7 @@
 /* Reuse the member drawer and its existing draft-safe navigation callbacks on desktop.
    The rail itself is persistent and leaves the original member header for actions. */
 .lg-root[data-lg-view="member"] .member-mobile-shell {
-  --workspace-member-rail: 228px;
+  --workspace-member-rail: 224px;
   --workspace-member-inset: 16px;
   --workspace-member-gap: 14px;
   overflow-x: clip;
@@ -89,8 +88,7 @@
     padding-inline-start: calc(var(--workspace-member-inset) + var(--workspace-member-rail) + var(--workspace-member-gap));
     min-width: 0;
   }
-  .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-nav-hidden { padding-inline-start:0; }
-  .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-nav-hidden .member-mobile-dock { display:none; }
+  .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-icon-rail { --workspace-member-rail:64px; }
   .lg-root[data-lg-view="member"] .member-header { position:sticky; top:12px; z-index:40; width:100%; }
   .lg-root .member-mobile-dock {
     display: block;

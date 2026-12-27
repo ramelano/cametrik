@@ -475,23 +475,58 @@ html .lg-root.app-ui-shell.lg-light .mx-legal-links>button{color:var(--ds-muted)
   .lg-root.app-ui-shell .ml-idle-actions button:focus-visible { outline:3px solid var(--ds-focus);outline-offset:2px; }
 }
 
-/* Desktop navigation can be hidden without reserving unused page width. The
-   persistent header control remains available when the content is scrolled. */
+/* Approved icon rail: one persistent control, 64px compact desktop width,
+   named controls on expansion, no duplicate toggle in the workspace header. */
 @media screen {
-  .lg-root.app-ui-shell .member-desktop-menu-toggle,.lg-root.app-ui-shell .workspace-menu-text { display:none; }
+  .lg-root.app-ui-shell :is(.member-sidebar-mark,.member-sidebar-group,.rail-health-icon) { display:none; }
 }
 @media screen and (min-width:901px) {
-  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle {
-    display:inline-flex!important; align-items:center; justify-content:center; gap:8px;
-    flex:0 0 auto; width:auto!important; min-width:44px; min-height:44px;
-    padding:8px 12px; color:var(--ds-text)!important; border:1px solid var(--ds-field-border);
-    border-radius:12px; background:var(--ds-raised)!important; font-size:13px; font-weight:700;
+  html .lg-root.app-ui-shell .admin-shell .admin-topbar .admin-menu-button { display:none!important; }
+  html .lg-root.app-ui-shell :is(.member-sidebar-close,.admin-collapse) {
+    display:grid;place-items:center;width:44px;min-width:44px;height:44px;min-height:44px;flex:0 0 44px;
+    color:var(--ds-muted)!important;background:transparent!important;border:1px solid transparent!important;box-shadow:none!important;border-radius:8px!important;
   }
-  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle:hover { background:var(--cf-hover)!important; }
-  html .lg-root.app-ui-shell .workspace-menu-text { display:inline; }
-  html .lg-root.app-ui-shell :is(.member-sidebar-close,.admin-collapse) { display:grid;place-items:center;min-width:44px;min-height:44px;flex:0 0 44px; }
-}
-@media screen and (min-width:901px) and (max-width:1100px) {
-  html .lg-root.app-ui-shell .workspace-menu-text { display:none; }
-  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle { padding:8px; }
+  html .lg-root.app-ui-shell :is(.member-sidebar-close,.admin-collapse):hover { background:var(--ds-raised)!important;color:var(--ds-text)!important; }
+  html .lg-root.app-ui-shell .member-mobile-dock-panel { border-radius:12px!important;padding:12px 8px;gap:4px; }
+  html .lg-root.app-ui-shell .member-sidebar-heading { padding:0 2px 8px;gap:4px;flex-shrink:0; }
+  html .lg-root.app-ui-shell .member-sidebar-heading .member-sidebar-brand { display:flex;align-items:center;gap:8px;min-width:0; }
+  html .lg-root.app-ui-shell .member-sidebar-copy { min-width:0;display:grid;gap:2px; }
+  html .lg-root.app-ui-shell .member-sidebar-mark { display:grid;place-items:center;width:32px;height:32px;border-radius:8px;flex:0 0 32px;font-size:11px;font-weight:800;letter-spacing:0;background:var(--brand)!important;color:var(--brand-on)!important; }
+  html .lg-root.app-ui-shell .member-sidebar-group { display:block;padding:8px 8px 0;color:var(--ds-muted);font-weight:700;font-size:11px;letter-spacing:.055em;text-transform:uppercase;flex-shrink:0; }
+  html .lg-root.app-ui-shell .member-mobile-dock-item svg { color:currentColor!important;width:19px;height:19px; }
+  html .lg-root.app-ui-shell :is(.member-mobile-dock-item,.member-sidebar-new,.member-mobile-dock-logout) { min-height:44px;flex-shrink:0; }
+  html .lg-root.app-ui-shell .member-mobile-dock-logout {
+    background:transparent!important; border:1px solid transparent!important;color:var(--ds-danger)!important;box-shadow:none!important;border-radius:8px!important;
+  }
+  html .lg-root.app-ui-shell .member-mobile-dock-logout:hover { background:var(--cf-danger-well)!important; }
+  html .lg-root.app-ui-shell .member-rail-zero { display:none; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .member-mobile-dock-panel {
+    padding:8px!important;align-items:center;gap:4px;scrollbar-width:none;overflow-y:auto;overscroll-behavior:contain;
+  }
+  html .lg-root.app-ui-shell .desktop-icon-rail .member-mobile-dock-panel::-webkit-scrollbar { display:none; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .member-sidebar-heading { flex-direction:column;width:44px;gap:6px;padding:0 0 4px; }
+  html .lg-root.app-ui-shell .desktop-icon-rail :is(.member-sidebar-copy,.member-sidebar-group,.member-nav-label,.member-sidebar-new span,.member-mobile-dock-logout span) { display:none!important; }
+  html .lg-root.app-ui-shell .desktop-icon-rail :is(.member-mobile-dock-item,.member-sidebar-new,.member-mobile-dock-logout) { position:relative;width:44px!important;min-width:44px;height:44px;min-height:44px;justify-content:center;padding:0!important;gap:0;margin-inline:0; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .member-sidebar-new { margin-block-end:4px;border-radius:8px!important; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .member-rail-count { position:absolute;right:1px;top:1px;font-size:10px;line-height:1.25;background:var(--ds-surface);color:var(--ds-text);border:1px solid var(--ds-field-border);border-radius:6px;padding:1px 3px; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-sidebar {
+    padding:8px!important;display:flex;align-items:center;gap:4px;overflow-y:auto!important;overflow-x:hidden;scrollbar-width:none;overscroll-behavior:contain;
+  }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-sidebar::-webkit-scrollbar {display:none}
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-brand { width:44px;display:flex;flex-direction:column;gap:6px;padding:0 0 4px; }
+  html .lg-root.app-ui-shell .desktop-icon-rail :is(.admin-brand-copy,.admin-overview-link span,.admin-nav-group-trigger span,.nav-chevron,.profile-copy) { display:none!important; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-nav-groups { width:44px;display:grid;gap:4px;margin:0;flex:0 0 auto;overflow:visible;min-height:auto; }
+  html .lg-root.app-ui-shell .desktop-icon-rail :is(.admin-overview-link,.admin-nav-group-trigger) { width:44px!important;height:44px;min-height:44px;min-width:44px;margin:0;padding:0!important;justify-content:center;gap:0; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-subnav { display:none!important; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-sidebar-foot { width:44px;padding-top:8px;gap:4px;display:grid; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-connection-summary {
+    position:relative;width:44px;min-width:44px;height:44px;min-height:44px;display:flex;align-items:center;justify-content:center;padding:0;border:1px solid transparent;color:var(--ds-muted);background:transparent;border-radius:8px;
+  }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-connection-summary:hover {background:var(--ds-raised)}
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-connection-summary .rail-health-icon {display:block}
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-connection-summary :is(span:not(.status-dot),svg:not(.rail-health-icon)) {display:none!important}
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-connection-summary .status-dot {position:absolute;top:5px;right:5px;width:7px;height:7px}
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-profile { width:44px;display:flex;flex-direction:column;gap:4px;padding:0;border:none!important;background:transparent!important;box-shadow:none!important; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-profile button { width:44px!important;height:44px;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;padding:0!important;flex:none; }
+  html .lg-root.app-ui-shell .desktop-icon-rail .admin-profile .profile-avatar { width:32px;height:32px;flex:0 0 32px; }
 }
