@@ -91,7 +91,8 @@ export function WorkshopSettingsCard({ settings, onChange }: Props) {
           <Field label="Fire oranı (%)">{num("scrapRatePct")}</Field>
           <Field label="Maksimum fire uzunluğu (mm)">{num("maxScrapLengthMm")}</Field>
           <Field label="Testere bıçak kalınlığı (mm)">{num("sawKerfMm")}</Field>
-          <Field label="Başlangıç/bitiş kesim payı (mm)">{num("cutAllowanceMm")}</Field>
+          <Field label="Genel cam ölçüsü düşümü (mm)">{num("cutAllowanceMm")}</Field>
+          <Field label="Profilde iki uç toplam kesim payı (mm)">{num("profileTrimTotalMm")}</Field>
         </div>
       </div>
 

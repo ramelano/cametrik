@@ -5,6 +5,10 @@ export type CutPlan = {
   used: number;
   purchased: number;
   waste: number;
+  reusable: number;
+  trim: number;
+  saw: number;
+  shortRemainder: number;
   wastePct: number;
   unplaced: number[];
 };
@@ -13,6 +17,8 @@ export type CutOptions = {
   stockLength?: number;
   kerfMm?: number;
   cutAllowanceMm?: number;
+  /** Explicit total of both ends, independent of generic glass deduction. */
+  trimTotalMm?: number;
   maxScrapLengthMm?: number;
 };
 
@@ -21,7 +27,8 @@ export function optimizeProfileCuts(lengths: number[], options: CutOptions | num
   const stockLength = Math.max(1, Number(opts.stockLength) || 6000);
   const kerf = Math.max(0, Number(opts.kerfMm ?? 3) || 0);
   const allowance = Math.max(0, Number(opts.cutAllowanceMm) || 0);
-  const usable = Math.max(1, stockLength - allowance * 2);
+  const trimPerBar = opts.trimTotalMm == null ? allowance * 2 : Math.max(0, Number(opts.trimTotalMm) || 0);
+  const usable = Math.max(0, stockLength - trimPerBar);
   const pieces = (lengths || []).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => b - a);
   const bars: Array<{ remaining: number; pieces: number[] }> = [];
   const unplaced: number[] = [];
@@ -36,8 +43,11 @@ export function optimizeProfileCuts(lengths: number[], options: CutOptions | num
   const purchased = bars.length * stockLength;
   const maxScrap = Math.max(0, Number(opts.maxScrapLengthMm) || 0);
   const reusable = bars.reduce((sum, bar) => sum + (bar.remaining > maxScrap ? bar.remaining : 0), 0);
+  const trim = bars.length * trimPerBar;
+  const saw = bars.reduce((sum, bar) => sum + bar.pieces.length * kerf, 0);
+  const shortRemainder = bars.reduce((sum,bar)=>sum+(bar.remaining<=maxScrap?bar.remaining:0),0);
   const waste = Math.max(0, purchased - used - reusable);
-  return { bars, used, purchased, waste, unplaced, wastePct: purchased ? Math.max(0, (waste / purchased) * 100) : 0 };
+  return { bars, used, purchased, waste, reusable, trim, saw, shortRemainder, unplaced, wastePct: purchased ? Math.max(0, (waste / purchased) * 100) : 0 };
 }
 
 /** Existing generic estimate, not a manufacturer's cutting schedule. Inputs are stored in cm. */

@@ -49,16 +49,24 @@ const documents = [
   {id:"giosafe-2800x2300-3-4+12+4-v1", widthCm:280, heightCm:230,
     glass:[{position:"Üst kanat",widthMm:2644,heightMm:686,perSystem:1},{position:"Orta kanat",widthMm:2644,heightMm:685,perSystem:1},{position:"Alt açılır kanat",widthMm:2650,heightMm:687,perSystem:1}],
     profiles:[2778,2770,2127,2126,1381,1381,1381,706,732,725,689,2611,2616,2616,2622,2622,2739]},
+  // Two independent new mobile-app exports (glass and manufacturing). The first
+  // has the reverse glass-layer order; preserve that order in order documents.
+  {id:"giosafe-2800x2301-3-4+12+4-v1", widthCm:280, heightCm:230.1, glassColor:"Füme+Şeffaf",
+    glass:[{position:"Üst ve orta kanat",widthMm:2644,heightMm:686,perSystem:2},{position:"Alt açılır kanat",widthMm:2650,heightMm:687,perSystem:1}],
+    profiles:[2778,2770,2128,2127,1382,1382,1382,706,732,726,689,2611,2616,2616,2622,2622,2739]},
+  {id:"giosafe-3127x2537-3-4+12+4-v1", widthCm:312.7, heightCm:253.7,
+    glass:[{position:"Üst kanat",widthMm:2971,heightMm:765,perSystem:1},{position:"Orta kanat",widthMm:2971,heightMm:764,perSystem:1},{position:"Alt açılır kanat",widthMm:2977,heightMm:766,perSystem:1}],
+    profiles:[3105,3097,2364,2363,1539,1539,1539,785,811,804,768,2938,2943,2943,2949,2949,3066]},
 ] as const;
 
 /** A document may only be selected for its exact configuration. */
 export function matchingGioSafeReference(item: GioSafeReferenceItem) {
   if (!(item.seriesId === "giosafe-giyotin" && item.mechType === "giyotin" &&
     Number(item.panels) === 3 && item.glassType === "4+12+4" &&
-    item.glassColor === "Şeffaf+Füme" && item.aluminumColor === "Antrasit Gri" &&
+    ["Şeffaf+Füme","Füme+Şeffaf"].includes(String(item.glassColor)) && item.aluminumColor === "Antrasit Gri" &&
     Number(item.angleDeg) === 0 && item.motorized === true && item.openingDirection === "Yukarı Açılır" &&
     !String(item.holeNote || item.hole || "").trim())) return undefined;
-  return documents.find(d=>d.widthCm===Number(item.widthCm) && d.heightCm===Number(item.heightCm));
+  return documents.find(d=>d.widthCm===Number(item.widthCm) && d.heightCm===Number(item.heightCm) && item.glassColor===("glassColor" in d?d.glassColor:"Şeffaf+Füme"));
 }
 export function gioSafeReferenceMatches(item: GioSafeReferenceItem) {
   return !!matchingGioSafeReference(item);

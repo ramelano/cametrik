@@ -144,9 +144,9 @@ export function ManualManufacturingPanel({quote,workshop,busy,readOnly,onSave,on
           <summary className="text-sm font-semibold min-h-[44px] cursor-pointer">Genel tahmini stok yerleşimi (kesim emri değil)</summary>
           {profileCutPlans(item).map(plan=>{
             const stockLength=documentStockMm(plan.name.split(" · ")[0])||6000;
-            const result=optimizeProfileCuts(plan.lengths,{stockLength,kerfMm:workshop.sawKerfMm,cutAllowanceMm:workshop.cutAllowanceMm,maxScrapLengthMm:workshop.maxScrapLengthMm});
+            const result=optimizeProfileCuts(plan.lengths,{stockLength,kerfMm:workshop.sawKerfMm,trimTotalMm:workshop.profileTrimTotalMm??20,maxScrapLengthMm:workshop.maxScrapLengthMm});
             const counts=new Map<number,number>();plan.lengths.forEach(n=>counts.set(n,(counts.get(n)||0)+1));
-            return <p key={plan.name} className="text-sm border-t border-slate-700 py-2"><strong>{plan.name}</strong> · {Array.from(counts,([mm,n])=>fmt(mm)+" mm × "+n).join(", ")} · {result.unplaced.length?"Stok boyu kontrolü gerekli":stockLength+" mm × "+result.bars.length} · {result.unplaced.length?"":fmt(result.wastePct)+"% tahmini fire"}</p>;
+            return <p key={plan.name} className="text-sm border-t border-slate-700 py-2"><strong>{plan.name}</strong> · {Array.from(counts,([mm,n])=>fmt(mm)+" mm × "+n).join(", ")} · {result.unplaced.length?"Stok boyu kontrolü gerekli":stockLength+" mm × "+result.bars.length} · {result.unplaced.length?"":fmt(result.wastePct)+"% tahmini fire · "+fmt(result.reusable)+" mm tekrar kullanılabilir artan"}</p>;
           })}
           <p className="text-xs text-amber-200">Bu yerleşim genel/örnek değerlerden hesaplanır. Kesin profil listesi ve gerçek stok boyu yerine kullanmayın.</p>
         </details>

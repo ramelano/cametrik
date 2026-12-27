@@ -12,7 +12,8 @@ import { documentCssVariables } from "./lib/document-style";
 import { ValidatedNumberInput } from "./components/ValidatedNumberInput";
 import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
-import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
+import { referenceMaterialPlan } from "./lib/giosafe-materials";
+import { ReferenceMaterialPanel } from "./components/ReferenceMaterialPanel";
 import { matchingDocumentReference, selectedDocumentReference, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
@@ -416,6 +417,8 @@ const GLASS_COLORS = [
   { id: "Şeffaf", label: "Şeffaf", fill: "#bae6fd", opacity: 0.32, stroke: "#0284c7" },
   { id: "Füme", label: "Füme", fill: "#475569", opacity: 0.44, stroke: "#1e293b" },
   { id: "Şeffaf+Füme", label: "Şeffaf+Füme", fill: "#8bc6dc", opacity: 0.72, stroke: "#4f8198" },
+  { id: "Füme+Şeffaf", label: "Füme+Şeffaf", fill: "#8bc6dc", opacity: 0.72, stroke: "#4f8198" },
+  { id: "Füme+Füme", label: "Füme+Füme", fill: "#475569", opacity: 0.72, stroke: "#1e293b" },
   { id: "Bronz", label: "Bronz", fill: "#92400e", opacity: 0.36, stroke: "#78350f" },
   { id: "Mavi", label: "Reflekte Mavi", fill: "#0369a1", opacity: 0.38, stroke: "#075985" },
   { id: "Yeşil", label: "Reflekte Yeşil", fill: "#047857", opacity: 0.35, stroke: "#065f46" },
@@ -4475,7 +4478,7 @@ export default function App() {
 
                     {["giosafe-giyotin","alya-katlanir","slide-leon-surme"].includes(activeSeriesObj.id) && <section className="ml-measure-review" aria-label="Belge ölçü referansı">
                       <strong>{referenceSeriesLabel(currentDraftItem)} · Belge örneği</strong>
-                      <p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500 ve 3500 × 2800 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için beş Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p>
+                      <p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500, 3500 × 2800, 2800 × 2301 (Füme+Şeffaf) ve 3127 × 2537 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için yedi Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p>
                       {referenceMatch ? <label><input type="checkbox" checked={glassReferenceId === referenceMatch.id} onChange={e => setGlassReferenceId(e.target.checked ? referenceMatch.id : "")} /> {documentReferenceNote(currentDraftItem)} Aynı yapılandırmayı kontrol ettim; belge ölçülerini kullan.</label> : <p>Bu yapılandırma belge örneğiyle birebir eşleşmiyor. Aşağıdaki değerler doğrulanmamış tahmindir.</p>}
                       <p>Seçilmediğinde tahmin gösterilir; Gio-Safe uygun yapılandırmada Winnice örneklerine dayalıdır. Üretim onayı ayrıca gerekir.</p>
                     </section>}
@@ -4509,6 +4512,10 @@ export default function App() {
                             </option>
                           ))}
                         </select>
+                        {glassType.includes("+") && ["Şeffaf","Füme","Şeffaf+Füme","Füme+Şeffaf","Füme+Füme"].includes(glassColor) && <div className="grid grid-cols-2 gap-2 mt-2">{[0,1].map(index=>{
+                          const layers=glassColor.includes("+")?glassColor.split("+"):[glassColor,glassColor];
+                          return <label key={index} className="text-[11px] text-slate-400">{index+1}. cam rengi<select aria-label={`${index+1}. cam rengi`} className="block w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-800 px-2 text-xs text-white" value={layers[index]} onChange={e=>{const next=[...layers];next[index]=e.target.value;setGlassColor(next[0]==="Şeffaf"&&next[1]==="Şeffaf"?"Şeffaf":next.join("+"));}}><option>Şeffaf</option><option>Füme</option></select></label>;
+                        })}<p className="col-span-2 text-[10px] text-slate-400">Sıra siparişe aynen aktarılır. Yalnızca seçili örnek kalınlık / sıra için belge referansı açılır.</p></div>}
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
@@ -4653,10 +4660,8 @@ export default function App() {
                   </section>
                   {(() => {
                     const { travel: yol, team: ekip, field: sahaToplam, material: malzeme, totalCost: toplamIcMaliyet, netSales: satisTutari, profit: netKar, vat: hesaplananKdv, customerTotal: musteriTutari } = studioCostSummary;
-                    const referencePlan=referenceMaterialPlan(effectiveItems,{kerfMm:workshopSettings.sawKerfMm,cutAllowanceMm:workshopSettings.cutAllowanceMm,maxScrapLengthMm:workshopSettings.maxScrapLengthMm});
-                    const glassFeatures=new Set(effectiveItems.map(documentReferenceGlassFeature)); const glassRate=glassFeatures.size===1?matchSupplierPrice(glassPrices, "Şeffaf+Füme", [...glassFeatures][0])?.pricePerM2:undefined;
-                    const referenceCost=referencePlan?materialPreviewCost(referencePlan,glassRate,firmSettings.aluminumKgPrice):null;
-                    const precise=(value:number)=>value.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2});
+                    const referencePlan=referenceMaterialPlan(effectiveItems,{kerfMm:workshopSettings.sawKerfMm,trimTotalMm:workshopSettings.profileTrimTotalMm??20,maxScrapLengthMm:workshopSettings.maxScrapLengthMm});
+                    const glassFeatures=new Set(effectiveItems.map(documentReferenceGlassFeature)); const glassColors=new Set(effectiveItems.map(item=>item.glassColor)); const glassRate=glassFeatures.size===1&&glassColors.size===1?matchSupplierPrice(glassPrices, String([...glassColors][0]), [...glassFeatures][0])?.pricePerM2:undefined;
                     const tl = (value) => Number(value).toLocaleString("tr-TR", { maximumFractionDigits: 0 });
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
                       <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
@@ -4665,17 +4670,7 @@ export default function App() {
                       <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
                       <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
                       <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): {studioCostSummary.costValid ? "₺"+tl(netKar) : "Hesaplanamadı"}</p>
-                      {!siteMode && referencePlan && referenceCost && <section className="ml-measure-review space-y-2" aria-label="Belge referanslı malzeme analizi">
-                        <strong>Referanslı malzeme analizi</strong>
-                        <p>Yalnızca seçilen belge ebatları. Cam maliyeti yuvarlanmamış net alandan hesaplanır; alüminyum kg değerleri sipariş belgesindeki yuvarlanmış ağırlıklardan tahmin edilir.</p>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <div><small>Net cam · {referencePlan.glassQty} adet</small><p><b>{precise(referencePlan.glassM2)} m²</b></p><p>{referenceCost.glass===null?"Tek cam türü ve eşleşen alış fiyatı gerekli.":`₺${precise(referenceCost.glass)} · ₺${precise(glassRate!)}/m²`}</p></div>
-                          <div><small>Net kesilecek alüminyum</small><p><b>≈ {precise(referencePlan.netKg)} kg</b></p><p>{referenceCost.netAluminum===null?"Profil kg fiyatı gerekli":`≈ ₺${precise(referenceCost.netAluminum)}`}</p></div>
-                          <div><small>Toplu stok alımı · {referencePlan.bars} boy</small><p><b>≈ {precise(referencePlan.purchaseKg)} kg</b></p><p>{referenceCost.purchaseAluminum===null?"Profil kg fiyatı gerekli":`≈ ₺${precise(referenceCost.purchaseAluminum)}`}</p></div>
-                        </div>
-                        <details><summary>Profil koduna göre stok alım planı</summary><div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr><th className="text-left p-1">Kod</th><th className="text-right p-1">Stok mm</th><th className="text-right p-1">Boy adedi</th><th className="text-right p-1">Net kg (≈)</th></tr></thead><tbody>{referencePlan.profiles.map(p=><tr key={p.code}><td className="p-1">{p.code}</td><td className="text-right p-1">{p.stockMm}</td><td className="text-right p-1">{p.bars}</td><td className="text-right p-1">{precise(p.netKg)}</td></tr>)}</tbody></table></div></details>
-                        <p>Net kesim ile tam stok satın alımı birbirinin alternatifi; ikisini toplamayın. Motor, aksesuar, işçilik, KDV ve diğer giderler dahil değildir. Alya baza adedi 2/kanat olarak tahmin edilir; üretici teyidi gereklidir. Kg ve stok adetleri siparişten önce kontrol edilmelidir. Bu önizleme mevcut teklif tutarını ve muhasebe kayıtlarını değiştirmez.</p>
-                      </section>}
+                      {!siteMode && referencePlan && <ReferenceMaterialPanel key={`${orderCode}:${JSON.stringify(effectiveItems.map(i=>[i.widthCm,i.heightCm,i.quantity,i.glassReferenceId]))}`} plan={referencePlan} firm={{companyName:firmSettings.companyName,companyPhone:firmSettings.phone,contactName:firmSettings.ownerName,companyAddress:firmSettings.address,logoUrl:firmSettings.logoUrl,brandColor:firmSettings.brandColor}} code={orderCode} workshop={workshopSettings} netSales={satisTutari} suggestedGlass={glassRate} suggestedAluminum={firmSettings.aluminumKgPrice} />}
                     </section>;
                   })()}
                   </details>
@@ -4724,6 +4719,8 @@ export default function App() {
                           onChange={(e) => setQuoteTerms(e.target.value)}
                           className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
                         />
+                        <p className="text-[10px] text-slate-400">PDF'deki KDV bilgisi üstteki KDV seçeneğinden otomatik yazılır. Ayrı KDV satırları tekrarlanmaz; diğer şartlar aynen korunur.</p>
+                        {/(?:KDV\s*(?:DAH[İI]L|HAR[İI]Ç))/iu.test(normalizeQuoteTerms(quoteTerms)) && <p role="status" className="text-xs text-amber-300">Şart metninde ayrıca KDV ifadesi bulunuyor. Satış toplamıyla çelişmediğini kontrol edin.</p>}
                       </div>
                       <div>
                         <label htmlFor="quote-field-discountPercent" className="block text-[11px] text-slate-400 mb-1">İskonto (%)</label>

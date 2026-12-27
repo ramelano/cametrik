@@ -77,7 +77,7 @@ test("invalid tariffs are not saved, material confirmation and target are explic
 
 const facade=(i:number)=>({id:"item"+i,seriesName:"Giosafe™ Motorlu Giyotin Seri",seriesId:"giosafe-giyotin",mechType:"giyotin",facadeName:i===1?"ÖZEL ₺777":"Cephe "+i,widthCm:350,heightCm:280,quantity:1,panels:3,unitPrice:11257.1,glassType:"4+12+4",glassColor:"Şeffaf+Füme",glassShortLabel:"4+12+4 Cam Temper+Rodaj",aluminumColor:"Antrasit Gri",motorized:true,openingDirection:"Yukarı Açılır",holeNote:"Fiyat ₺777"});
 test("long customer PDF paginates and site output excludes commercial information",async({page})=>{
-  const quote={id:"q1",orderCode:"QA-797",customerName:"SENTETİK MÜŞTERİ",customerPhone:"05550001122",status:"pending",date,projectTitle:"QA Giyotin",vatIncluded:true,vatRate:20,discountPercent:0,showValidity:true,validityDays:7,terms:"Peşinat ₺12.345",items:Array.from({length:16},(_,i)=>facade(i+1))};
+  const quote={id:"q1",orderCode:"QA-797",customerName:"SENTETİK MÜŞTERİ",customerPhone:"05550001122",status:"pending",date,projectTitle:"QA Giyotin",vatIncluded:true,vatRate:20,discountPercent:0,showValidity:true,validityDays:7,terms:"Peşinat ₺12.345\n• KDV HARİÇ.",items:Array.from({length:16},(_,i)=>facade(i+1))};
   await seed(page,{"marhlab.tenant.qa.quotes":[quote]});
   await page.goto("/#/member/pending");
   await page.getByRole("button",{name:"Teklif PDF",exact:true}).first().click();
@@ -85,6 +85,8 @@ test("long customer PDF paginates and site output excludes commercial informatio
   expect(await sheets.count()).toBeGreaterThan(1);
   await expect(root).toContainText("Cephe 16",{ignoreCase:true});
   await expect(root).toContainText("Peşinat ₺12.345");
+  await expect(root).not.toContainText("KDV HARİÇ");
+  await expect(root).toContainText("KDV DAHİL");
   await expect(root).toContainText("2.118.144");
   const overflows=await sheets.evaluateAll(xs=>xs.filter(x=>x.scrollHeight>x.clientHeight+2||x.scrollWidth>x.clientWidth+2).length);
   expect(overflows).toBe(0);
@@ -147,4 +149,33 @@ test("preliminary glass rows cannot be issued or shared until the actual row is 
  await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).fill("3345");
  await expect(confirm).toBeDisabled();
  await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
+});
+
+test("new Winnice field reference: reversed glass, independent draft optimization and internal PDF",async({page})=>{
+  await seed(page);await page.setViewportSize({width:390,height:844});
+  await page.goto("/#/member/studio");
+  await page.locator("#quote-field-customerName").fill("SENTETIK REFERANS");
+  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
+  await page.getByLabel("1. cam rengi",{exact:true}).selectOption("Füme");await page.getByLabel("2. cam rengi",{exact:true}).selectOption("Şeffaf");
+  await expect(page.getByLabel("Cam Rengi",{exact:true})).toHaveValue("Füme+Şeffaf");
+  await page.getByLabel(/Aynı yapılandırmayı kontrol ettim/).check();
+  await expect(page.getByLabel("Tahmini cam ölçüsü ve hesaplama")).toContainText("2644 × 686 mm");
+  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();await costDetails(page);
+  const panel=page.getByLabel("Referanslı malzeme ve kesim planı",{exact:true});
+  await expect(panel).toContainText("15 boy");await expect(panel).toContainText("387 mm");await expect(panel).toContainText("51.729 mm");
+  await panel.getByText(/PDF malzemelerini seç/).click();
+  await panel.getByLabel(/153-15-03-04/).uncheck();
+  for(const button of ["Malzeme listesi PDF","Alüminyum alım planı PDF","Kesim optimizasyonu PDF"]){
+    const [download]=await Promise.all([page.waitForEvent("download"),panel.getByRole("button",{name:button}).click()]);
+    const bytes=await fs.readFile((await download.path())!);expect(bytes.subarray(0,4).toString()).toBe("%PDF");expect(bytes.toString("latin1")).toContain("/MediaBox [0 0 595.28 841.89]");
+  }
+  await panel.getByText("İç maliyet analizi · isteğe bağlı",{exact:true}).click();
+  await expect(panel.getByRole("button",{name:"İç maliyet analizi PDF"})).toBeDisabled();
+  for(const [label,value] of [["Cam / m²", "1000"],["Alüminyum / kg","300"],["Aksesuar + motor toplamı","100"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
+  await expect(panel.getByLabel("Maliyet analizi sonucu")).toContainText("Kâr oranı");
+  const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByRole("button",{name:"İç maliyet analizi PDF"}).click()]);
+  const pdf=await fs.readFile((await cost.path())!);expect(pdf.subarray(0,4).toString()).toBe("%PDF");
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]"))).toEqual([]);
+  // These preview documents cannot create a real stock, quote or accounting record.
 });

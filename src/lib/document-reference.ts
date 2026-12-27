@@ -59,6 +59,7 @@ export function documentStockMm(code:string){
 export function documentReferenceNote(item:ReferenceItem){
   if(item.seriesId==="alya-katlanir")return "Alya: ispanyolet kol, montaj dahil, ek ayar/damlalık/perdelik yok. Baza adedi 2/kanat tahminidir; uç açısı ve adet teyidi zorunlu.";
   if(item.seriesId==="slide-leon-surme")return "Slide Leon: eşikli, 4 raylı, kanattan ispanyolet, montaj dahil. Uç açıları ve aksesuarlar ustaca teyit edilmeli.";
+  if (["giosafe-2800x2301-3-4+12+4-v1","giosafe-3127x2537-3-4+12+4-v1"].includes(matchingGioSafeReference(item)?.id||"")) return "Gio-Safe: 27.12.2026 tarihli cam ve imalat örneği, temizlenebilir L kasa. Motorun tipi / alışa dahil olması ve uç açıları belgede kesinleşmemiştir; teyit edin.";
   if (matchingGioSafeReference(item)?.id === "giosafe-3500x2800-3-4+12+4-v1") return "Gio-Safe 3500 × 2800 mm: 27.12.2026 tarihli belge örneği, temizlenebilir sistem; Mosel 140’lık motor. Motor, aksesuar ve uç açılarını teyit edin.";
   return "Gio-Safe: temizlenebilir, Mosel 140 Nm, 5 kanallı kumanda. Uç açıları teyit edilmeli.";
 }
@@ -76,6 +77,14 @@ export function documentAccessoryRows(item:ReferenceItem):Array<{name:string;qua
   const size=sizes.find(s=>s.w===Number(item.widthCm)&&s.h===Number(item.heightCm));
   const q=Number(item.quantity);
   if(!Number.isSafeInteger(q)||q<1)return [];
+  if(item.glassReferenceId==="giosafe-2800x2301-3-4+12+4-v1")return [
+    {name:"153-15-10-02 · Silinebilir aksesuar takımı",quantity:q},
+    ...([
+      ["153-15-21-18 · Silikon şase kapak contası",2800,2],["153-15-21-01 · Açılır kanat ispanyolet contası",687,2],
+      ["153-15-21-16 · Alt kasa sızdırmazlık contası",2800,1],["153-04-01-08 · Kıl fitil 800",2616,3],["153-04-01-08 · Kıl fitil 800",2624,1],
+      ["153-04-01-05 · Kıl fitil 600",2616,3],["153-04-01-05 · Kıl fitil 600",2624,1],["153-04-01-05 · Kıl fitil 600",2128,16],["153-04-01-05 · Kıl fitil 600",1382,18],
+    ] as const).map(([name,mm,n])=>({name,mm,quantity:n*q})),
+  ];
   if(item.seriesId==="slide-leon-surme"&&size)return [
     {name:"450'lik kıl fitil",mm:Math.floor(size.slide[5]),quantity:6*q},
     {name:"550'lik kıl fitil",mm:size.slide[4],quantity:2*q},
