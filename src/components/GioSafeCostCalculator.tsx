@@ -1,15 +1,47 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { gioSafeConsumptionPlan, parseExplicitNetRate, type GioSafeConsumption } from "../lib/giosafe-consumption-cost";
 import { referenceMaterialNetCost } from "../lib/reference-material-report";
 import { manualFacadeFingerprint } from "../lib/manual-cut-list";
-import type { GioSafeReferenceItem } from "../lib/giosafe-reference";
+import { type GioSafeReferenceItem } from "../lib/giosafe-reference";
+import { getGioSafeCalibratedProfileRate, getGioSafeGlassRate, type GioSafePriceCatalog } from "../lib/giosafe-price-catalog";
+import { GioSafeAccessoryPicker, type GioSafeAccessoryOption } from "./GioSafeAccessoryPicker";
 import type { WorkshopSettings } from "../lib/workshop-settings";
 
-type Props={items:readonly GioSafeReferenceItem[];workshop:WorkshopSettings;onUseMaterialCost:(total:number)=>void};
+type Props={items:readonly GioSafeReferenceItem[];workshop:WorkshopSettings;catalog?:GioSafePriceCatalog|null;onUseMaterialCost:(total:number)=>void};
 const fmt=(value:number,digits=2)=>value.toLocaleString("tr-TR",{minimumFractionDigits:digits,maximumFractionDigits:digits});
 const fields=[["glass","Cam alış fiyatı / m²"],["aluminum","Alüminyum alış fiyatı / kg"],["accessories","Motor ve aksesuar · tüm proje"]] as const;
-function CostFields({plan,onUseMaterialCost}:{plan:GioSafeConsumption;onUseMaterialCost:(total:number)=>void}){
-  const [values,setValues]=useState({glass:"",aluminum:"",accessories:""});
+type CostValues = {glass:string;aluminum:string;accessories:string};
+const inputRate=(rate:number|undefined)=>rate===undefined?"":String(rate).replace(".",",");
+
+/** Only one common, exact glass layer order and separately documented
+ * calibrated 153-15-03 Antrasit tariff may prefill this estimate. Retail
+ * 153-15-01 SKU prices do not establish a 153-15-03 rate or density. */
+export function catalogCostDefaults(items:readonly GioSafeReferenceItem[],catalog:GioSafePriceCatalog|null|undefined) {
+  const supported=items.length>0&&items.every(item=>item.seriesId==="giosafe-giyotin"&&item.glassType==="4+12+4"&&item.aluminumColor==="Antrasit Gri");
+  if(!supported || !catalog)return {glass:"",aluminum:""};
+  const color=String(items[0].glassColor);
+  const glass=items.every(item=>item.glassColor===color)?getGioSafeGlassRate(catalog,"4+12+4",color)?.netUnitPrice:undefined;
+  const aluminum=getGioSafeCalibratedProfileRate(catalog,"Antrasit Gri")?.netUnitPrice;
+  return {glass:inputRate(glass),aluminum:inputRate(aluminum)};
+}
+
+export function catalogAccessoryOptions(catalog:GioSafePriceCatalog|null|undefined):GioSafeAccessoryOption[] {
+  return (catalog?.finishes["Antrasit Gri"]||[]).filter(row=>["accessory","motor","remote","other"].includes(row.kind)).map(row=>({
+    id:row.code,label:row.name+" · "+row.code,unit:row.unit==="piece"?"adet":row.unit==="m"?"m":row.unit==="kg"?"kg":null,netPrice:row.netUnitPrice
+  }));
+}
+
+function CostFields({plan,items,catalog,onUseMaterialCost}:{plan:GioSafeConsumption;items:readonly GioSafeReferenceItem[];catalog?:GioSafePriceCatalog|null;onUseMaterialCost:(total:number)=>void}){
+  const defaults=useMemo(()=>catalogCostDefaults(items,catalog),[items,catalog]);
+  const [values,setValues]=useState<CostValues>({...defaults,accessories:""});
+  const [touched,setTouched]=useState({glass:false,aluminum:false});
+  // Asynchronous tenant catalog loading or updates must not erase a value
+  // the user explicitly changed for this project (including intentional blank).
+  useEffect(()=>{
+    setValues(prev=>({...prev,glass:touched.glass?prev.glass:defaults.glass,aluminum:touched.aluminum?prev.aluminum:defaults.aluminum}));
+    setApplied(false);
+  },[defaults.glass,defaults.aluminum,touched.glass,touched.aluminum]);
+  const accessoryOptions=useMemo(()=>catalogAccessoryOptions(catalog),[catalog]);
   const [applied,setApplied]=useState(false);
   const [allowEstimate,setAllowEstimate]=useState(false);
   const extrapolated=plan.source==="giosafe-extrapolated";
@@ -30,16 +62,23 @@ function CostFields({plan,onUseMaterialCost}:{plan:GioSafeConsumption;onUseMater
         <div><small>Net profil</small><p className="font-bold text-sm">≈ {fmt(plan.netKg)} kg</p></div>
         <div><small>Hurda / testere</small><p className="font-bold text-sm">≈ {fmt(plan.wasteKg)} kg</p></div>
       </div>
-      <p className="text-xs">{plan.facades} cephe · {plan.systems} sistem. Gerçek alış fiyatlarını girin.</p>
-      <div className="space-y-1">
-        <button type="button" className="cf-ghost min-h-[44px]" onClick={()=>{setValues(prev=>({...prev,glass:"1625",aluminum:"366,74"}));setApplied(false);}}>Belgedeki fiyatları doldur</button>
-        <p className="text-xs">27.12.2026 örnek fiyatı; motor/aksesuarı siz girin.</p>
-      </div>
+      <p className="text-xs">{plan.facades} cephe · {plan.systems} sistem. Gerçek alış fiyatlarını kontrol edin.</p>
+      {catalog ? <div className="space-y-1">
+        <button type="button" className="cf-ghost min-h-[44px]" onClick={()=>{setValues(prev=>({...prev,...defaults}));setTouched({glass:false,aluminum:false});setApplied(false);}}>Katalog fiyatlarını yeniden uygula</button>
+        <p className="text-xs" role="status">Katalog: {catalog.sourceDate} · Bu teklif için fiyatları değiştirebilirsiniz.</p>
+        {!defaults.glass&&<p className="text-xs" role="status">Tam eşleşen tek cam fiyatı bulunamadı; alış fiyatını elle girin.</p>}
+        {defaults.aluminum&&<p className="text-xs">153-15-03 Antrasit proje kg tarifesi · yaklaşık profil tüketimi.</p>}
+        {!defaults.aluminum&&<p className="text-xs" role="status">153-15-03 Antrasit kg tarifesi bulunamadı; alış fiyatını elle girin.</p>}
+      </div> : <div className="space-y-1">
+        <button type="button" className="cf-ghost min-h-[44px]" onClick={()=>{setValues(prev=>({...prev,glass:"1625",aluminum:"366,74"}));setTouched({glass:true,aluminum:true});setApplied(false);}}>Belgedeki fiyatları doldur</button>
+        <p className="text-xs">Katalog mevcut değil. Yalnız doğrulamanız gereken eski örnek fiyatlar; motor/aksesuarı siz girin.</p>
+      </div>}
       <div className="grid gap-2 sm:grid-cols-3">
         {fields.map(([key,label])=><label key={key} className="text-xs">{label} (₺, KDV hariç)
-          <input type="text" inputMode="decimal" className="mt-1 block w-full min-h-[44px] rounded-lg border border-slate-600 bg-slate-950 text-white px-2" value={values[key]} aria-invalid={values[key].trim()!==""&&parseExplicitNetRate(values[key])===null||undefined} onChange={event=>{setValues(prev=>({...prev,[key]:event.target.value}));setApplied(false);}} placeholder="Gerçek alış tutarı"/>
+          <input type="text" inputMode="decimal" className="mt-1 block w-full min-h-[44px] rounded-lg border border-slate-600 bg-slate-950 text-white px-2" value={values[key]} aria-invalid={values[key].trim()!==""&&parseExplicitNetRate(values[key])===null||undefined} onChange={event=>{setValues(prev=>({...prev,[key]:event.target.value}));if(key!=="accessories")setTouched(prev=>({...prev,[key]:true}));setApplied(false);}} placeholder="Gerçek alış tutarı"/>
         </label>)}
       </div>
+      {catalog&&<GioSafeAccessoryPicker options={accessoryOptions} onUseTotal={total=>{setValues(prev=>({...prev,accessories:inputRate(total)}));setApplied(false);}}/>}
       {cost&&<div className="space-y-1 text-sm" aria-label="Tahmini net malzeme sonucu">
         <p>Cam: ₺{fmt(cost.glass)} · profil: ₺{fmt(cost.aluminum)} · hurda: ₺{fmt(cost.scrap)}</p>
         <p>Motor ve aksesuar: ₺{fmt(cost.accessories)}</p>
@@ -49,7 +88,7 @@ function CostFields({plan,onUseMaterialCost}:{plan:GioSafeConsumption;onUseMater
         <summary className="min-h-[44px] cursor-pointer text-xs font-semibold">Hesap kapsamı ve kaynak</summary>
         <div className="text-xs space-y-2">
           <p>7 WinNice örneğinden türetilen model (280–350 cm × 220–280 cm, 3 kanat, aynı sistem özellikleri). {extrapolated&&"200–219,9 cm yükseklik örneklerin dışındadır; yalnızca maliyet tahmini için sınırlı uzatma yapılır. "}153-15-03 Antrasit profil kg değerleri yaklaşık; üretim veya stok emri değildir. Eloksal listesi otomatik kullanılmaz.</p>
-          <p>27.12.2026 tarihli 4+12+4 / Antrasit örneği: cam ₺1.625,00/m², profil ₺366,74/kg (KDV hariç). Bugünkü alış fiyatını doğrulayın. Ondalık virgül veya nokta, binlik ayracı olmadan; motor, fitil, conta ve aksesuar toplamı tüm proje için.</p>
+          <p>Bugünkü alış fiyatını doğrulayın. Ondalık virgül veya nokta, binlik ayracı olmadan; motor, fitil, conta ve aksesuar toplamı tüm proje için. Katalog yalnız eşleşen kalemlerin net fiyatını doldurur; yaklaşık profil ağırlığı değiştirilmez.</p>
           <p>KDV, işçilik, yol, diğer gider ve tekrar kullanılabilir kalan stok dahil değildir. Aktarım genel fireyi ikinci kez eklemez; mevcut malzeme tahmininin yerine geçer.</p>
         </div>
       </details>
@@ -61,10 +100,10 @@ function CostFields({plan,onUseMaterialCost}:{plan:GioSafeConsumption;onUseMater
 }
 /** No partial computation when some facade is unsupported. Geometry/options
  * change resets the manually entered project accessory total as well as rates. */
-export function GioSafeCostCalculator({items,workshop,onUseMaterialCost}:Props){
+export function GioSafeCostCalculator({items,workshop,catalog,onUseMaterialCost}:Props){
   const options={kerfMm:workshop.sawKerfMm,trimTotalMm:workshop.profileTrimTotalMm??20,maxScrapLengthMm:workshop.maxScrapLengthMm};
   const plan=useMemo(()=>gioSafeConsumptionPlan(items,options)??gioSafeConsumptionPlan(items,{...options,allowShortHeightExtrapolation:true}),[items,options.kerfMm,options.trimTotalMm,options.maxScrapLengthMm]);
   if(!plan)return null;
   const key=JSON.stringify([items.map(i=>manualFacadeFingerprint(i)),options,plan.source]);
-  return <CostFields key={key} plan={plan} onUseMaterialCost={onUseMaterialCost}/>;
+  return <CostFields key={key} plan={plan} items={items} catalog={catalog} onUseMaterialCost={onUseMaterialCost}/>;
 }

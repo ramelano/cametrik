@@ -1,0 +1,48 @@
+.gs-catalog {
+  --gs-line:var(--ds-field-border,#87909f);
+  display:grid;gap:12px;min-width:0;padding:14px;
+  border:1px solid var(--ds-line,#87909f);border-radius:14px;background:var(--ds-surface,#fff);color:var(--ds-text,#1b1d23);
+}
+.gs-catalog-heading {display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.gs-catalog-heading h3 {font-weight:800;font-size:18px;margin:0;line-height:1.25}
+.gs-catalog-heading p,.gs-catalog-heading small,.gs-catalog-help {font-size:12px;color:var(--ds-muted,#535c69);margin:4px 0 0}
+.gs-catalog-count,.gs-catalog-edited {width:fit-content;max-width:100%;font-size:11px;font-weight:700;background:var(--ds-selected,#e0ebfa);color:var(--ds-accent,#075bb8);padding:4px 7px;border-radius:6px}
+.gs-catalog-mode,.gs-catalog-finishes {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.gs-catalog-finishes {grid-template-columns:repeat(5,minmax(0,1fr))}
+.gs-catalog-mode button,.gs-catalog-finishes button,.gs-catalog-button {
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:44px;padding:7px 9px;
+  font-size:13px;line-height:1.25;font-weight:650;text-align:center;border:1px solid var(--gs-line);border-radius:10px;
+  background:var(--ds-surface,#fff);color:var(--ds-text,#1b1d23);overflow-wrap:anywhere;cursor:pointer;
+}
+.gs-catalog-mode button[aria-pressed=true],.gs-catalog-finishes button[aria-pressed=true] {border:2px solid var(--ds-accent,#075bb8);color:var(--ds-accent,#075bb8);background:var(--ds-selected,#e0ebfa)}
+.gs-catalog-finishes small {font-size:11px;font-weight:500}
+.gs-catalog-filters,.gs-catalog-glass-new {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:8px;align-items:end}
+.gs-catalog-field {display:grid;align-content:start;gap:4px;min-width:0;font-size:12px;font-weight:650}
+.gs-catalog-field span {line-height:1.3}
+.gs-catalog-field input,.gs-catalog-field select {width:100%;min-width:0;min-height:44px;padding:8px;border:1px solid var(--gs-line);border-radius:9px;background:var(--ds-field,#fff);color:var(--ds-text,#1b1d23);font-size:16px;font-variant-numeric:tabular-nums}
+.gs-catalog-field input[aria-invalid=true] {border:2px solid var(--ds-danger,#a11634)}
+.gs-catalog-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);align-items:start;gap:10px;padding:10px;border:1px solid var(--ds-line,#87909f);background:var(--ds-raised,#f3f4f6);border-radius:10px;min-width:0}
+.gs-catalog-row-name {display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;font-size:13px;line-height:1.35}
+.gs-catalog-row-name small {font-size:11px;color:var(--ds-muted,#535c69)}
+.gs-catalog-rows {display:grid;gap:8px;min-width:0}
+.gs-catalog-rates {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.68fr) minmax(0,1fr);gap:6px;align-items:end;min-width:0}
+.gs-catalog-actions {display:grid;gap:8px;padding-top:10px;border-top:1px solid var(--ds-line,#87909f)}
+.gs-catalog-actions > span {font-size:12px;color:var(--ds-muted,#535c69)}
+.gs-catalog-pagination,.gs-catalog-action-buttons {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gs-catalog-pagination {justify-content:space-between}
+.gs-catalog-primary {background:var(--ds-accent,#075bb8);color:var(--ds-on,#fff);border-color:var(--ds-accent,#075bb8)}
+.gs-catalog :is(button,input,select):focus-visible {outline:3px solid var(--ds-focus,#075bb8);outline-offset:2px}
+.gs-catalog :is(button,input,select):disabled {opacity:.65;cursor:not-allowed}
+.gs-catalog-alert,.gs-catalog-confirm {padding:10px;border:1px solid var(--ds-danger,#a11634);color:var(--ds-danger,#a11634);border-radius:10px;overflow-wrap:anywhere;font-size:13px}
+.gs-catalog-confirm {display:grid;gap:8px}
+.gs-catalog-status {color:var(--ds-text,#1b1d23);font-weight:650;font-size:13px;overflow-wrap:anywhere}
+@media (max-width:680px) {
+  .gs-catalog {padding:10px;gap:10px}
+  .gs-catalog-finishes {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .gs-catalog-row {grid-template-columns:minmax(0,1fr)}
+  .gs-catalog-filters,.gs-catalog-glass-new {grid-template-columns:minmax(0,1fr)}
+  .gs-catalog-action-buttons > button {flex:1 1 130px}
+  .gs-catalog-rates input {padding:7px 5px;font-size:16px}
+}
+.gs-catalog .gs-catalog-new {grid-template-columns:minmax(0,1fr)}
+.gs-catalog-mode {grid-template-columns:repeat(3,minmax(0,1fr))}

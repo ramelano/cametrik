@@ -2,6 +2,8 @@ import { glassPaymentAccountId, glassPaymentAccountNote } from "../lib/glass-fin
 import { isLocked, type FinanceAccount } from "../finance/model";
 import { parseMoneyEntry, Sheet } from "../finance/ui";
 import { glassLineFieldErrors } from "../lib/form-validation";
+import { glassOrderCatalogRate } from "../lib/glass-order-catalog";
+import type { GioSafePriceCatalog } from "../lib/giosafe-price-catalog";
 import { GlassMeasurementGuide } from "../components/GlassMeasurementGuide";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, MessageCircle, Plus, Printer, Share2, Trash2 } from "lucide-react";
@@ -66,6 +68,7 @@ type Props = {
   customers: CustomerLike[];
   quotes: QuoteLike[];
   prices: GlassSupplierPrice[];
+  catalog?: GioSafePriceCatalog | null;
   orders: GlassOrder[];
   payments: GlassOrderPayment[];
   workshop: WorkshopSettings;
@@ -99,7 +102,7 @@ function newOrder(existing: GlassOrder[], workshop: WorkshopSettings): GlassOrde
   });
 }
 
-export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, brandColor, companyAddress, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, onCommitPayment, onCommitOrder, showToast, accounts, today, lockedUntil, confirm }: Props) {
+export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, brandColor, companyAddress, customers, quotes, prices, catalog, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, onCommitPayment, onCommitOrder, showToast, accounts, today, lockedUntil, confirm }: Props) {
   const liveOrders = orders.filter((row) => !row.isDeleted);
   const livePrices = distinctSupplierPrices(prices);
   const [view, setView] = useState<"orders" | "prices" | "debt">("orders");
@@ -520,6 +523,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
         <OrderEditor
           order={editing}
           prices={livePrices}
+          catalog={catalog}
           customers={customers}
           quotes={quotes}
           payments={payments}
@@ -575,9 +579,10 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   );
 }
 
-function OrderEditor({ order, prices, customers, quotes, payments, workshop, inkSaver, onInkSaver, includeSupplierCost, onIncludeSupplierCost, pdfBusy, pdfReady, pdfShareAvailable, pdfDelivery, sharingBusy, onSharePdf, onDownloadPdf, onDownloadPreliminary, onChange, onMarkOrdered, onReturnDraft, onCorrectLegacyPrice, commitBusy, onBack, backLabel, onOpenDebt, onPaste, onDuplicate, onPrint, onDelete, companyName, showToast }: {
+function OrderEditor({ order, prices, catalog, customers, quotes, payments, workshop, inkSaver, onInkSaver, includeSupplierCost, onIncludeSupplierCost, pdfBusy, pdfReady, pdfShareAvailable, pdfDelivery, sharingBusy, onSharePdf, onDownloadPdf, onDownloadPreliminary, onChange, onMarkOrdered, onReturnDraft, onCorrectLegacyPrice, commitBusy, onBack, backLabel, onOpenDebt, onPaste, onDuplicate, onPrint, onDelete, companyName, showToast }: {
   order: GlassOrder;
   prices: GlassSupplierPrice[];
+  catalog?: GioSafePriceCatalog | null;
   customers: CustomerLike[];
   quotes: QuoteLike[];
   payments: GlassOrderPayment[];
@@ -657,6 +662,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
     if(details)details.open=true;
     showToast("Boş ölçü alanları dolduruldu. Teknik kaynakla karşılaştırıp doğrulayın.");
   };
+  const catalogRate=glassOrderCatalogRate(order,prices,catalog);
   const priceMissing = order.orderStatus === "draft" ? !!supplierPriceProblem(order,prices) || !(cost.unitPrice>0) : !hasRecordedGlassCost(order,prices);
   const jumpTo = (target:HTMLElement|null|undefined, focus:HTMLElement|null|undefined=target) => {
     target?.scrollIntoView({block:"center",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
@@ -857,6 +863,10 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
       </details>
         {linkedQuote && <details className="glass-detail"><summary>Ölçü hesabı ve çizim</summary><GlassMeasurementGuide items={linkedQuote.items} allowanceMm={workshop.cutAllowanceMm} /></details>}
         <details className="glass-detail" id="glass-order-finance"><summary>Fiyat ve muhasebe · {priceMissing?"Fiyat gerekli":formatTl(cost.payable)}</summary>
+        {catalogRate&&<div className="flex flex-wrap items-center gap-2 text-xs" aria-label="Katalog cam alış fiyatı">
+          <span>Fiyat kataloğu: {formatTl(catalogRate.netUnitPrice)} / m² · KDV hariç · {catalogRate.sourceDate}</span>
+          <button type="button" disabled={commitBusy} onClick={()=>{onChange({...order,unitPriceOverride:catalogRate.netUnitPrice});showToast("Katalog fiyatı yalnız bu taslağa uygulandı.");}} className="rounded-xl bg-slate-800 px-3 py-2 font-bold">Katalog fiyatını kullan</button>
+        </div>}
       {supplierPriceProblem(order, prices) && <p className="ml-field-error" role="alert">{supplierPriceProblem(order, prices) === "conflict" ? "Aynı cam özelliğinde birden fazla farklı fiyat var." : supplierPriceProblem(order, prices) === "mixed" ? "Birden fazla cam özelliği var; tek bir fiyat otomatik seçilemez." : "Camın tam özelliğine ait pozitif fiyat kaydı yok."} Uygun m² fiyatını doğrulayıp girin; tahmini veya başka camın fiyatı kullanılmaz.</p>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl bg-slate-950 p-3 min-w-0"><div className="text-[11px] text-slate-500">TOPLAM ADET</div><div className="glass-money font-black text-white">{cost.totalQty}</div></div>
