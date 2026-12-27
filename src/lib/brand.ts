@@ -145,6 +145,10 @@ export function brandCssVars(accent: string) {
     "--brand-on": readableTextOn(color),
     "--brand-text-dark": ensureContrast(color, DARK_SURFACE),
     "--brand-text-light": ensureContrast(color, LIGHT_SURFACE),
+    // Selected controls place accent text over a 13% color tint. Test against
+    // the less favorable raised/hover surface rather than bare white or black.
+    "--brand-text-selected-dark": ensureContrast(color, mixHex("#24242b", color, .13)),
+    "--brand-text-selected-light": ensureContrast(color, mixHex("#eef1f5", color, .13)),
     "--brand-rgb": rgbTriple(color),
     "--brand-glass-dark": rgbTriple(darkTint.fill),
     "--brand-glass-on-dark": darkTint.on,

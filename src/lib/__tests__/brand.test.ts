@@ -48,6 +48,18 @@ describe("brand helpers", () => {
     expect(ensureContrast("#ffffff", "#ffffff")).not.toBe("#ffffff");
   });
 
+  it("keeps selected accent text readable over the 13% tinted surface", () => {
+    for (const color of [...Object.values(ACCENT_PRESETS).map(preset => preset.color), "#ffffff", "#000000", "#808080"]) {
+      const vars = brandCssVars(color);
+      for (const [mode, backgrounds] of [["light", ["#eef1f5", "#f7f8fa", "#ffffff"]], ["dark", ["#09090b", "#121216", "#18181d", "#24242b"]]] as const) {
+        for (const background of backgrounds) {
+          const tinted = mixHex(background, vars["--brand"], .13);
+          expect(contrastRatio(vars["--brand-text-selected-" + mode], tinted)).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
   it("keeps tinted-glass button text at AA on dark and light glass", () => {
     for (const color of ["#0a84ff", "#f59e0b", "#8b5cf6", "#10b981", "#f97316", "#123456", "#f5e50b", "#ffffff"]) {
       const on = brandCssVars(color)["--brand-on"];

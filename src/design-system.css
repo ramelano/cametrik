@@ -36,10 +36,10 @@ html .lg-root.app-ui-shell.lg-light {
   --cf-hover:#e0e5ed;--cf-primary-hover:#064e9c;--cf-danger-well:#fce7ef;--cf-success-well:#e1f6ea;
 }
 html .lg-root.app-ui-shell[data-lg-view="member"] {
-  --ds-member-accent:var(--brand-text-dark,var(--brand));
+  --ds-member-accent:var(--brand-text-selected-dark,var(--brand-text-dark,var(--brand)));
   --ds-member-on:var(--brand-on);
 }
-html .lg-root.app-ui-shell[data-lg-view="member"].lg-light {--ds-member-accent:var(--brand-text-light,var(--brand))}
+html .lg-root.app-ui-shell[data-lg-view="member"].lg-light {--ds-member-accent:var(--brand-text-selected-light,var(--brand-text-light,var(--brand)))}
 html .lg-root.app-ui-shell[data-lg-view="member"][data-design-accent="custom"] {
   --ds-accent:var(--ds-member-accent);--ds-focus:var(--ds-member-accent);
   --ds-selected:rgba(var(--brand-rgb)/.13);
