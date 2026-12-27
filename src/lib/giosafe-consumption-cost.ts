@@ -7,24 +7,32 @@ import { optimizeProfileCuts } from "./cutting";
 import { manualCutListStatus } from "./manual-cut-list";
 import type { MaterialConsumption } from "./reference-material-report";
 
-export type GioSafeConsumptionSettings = {kerfMm?:number;trimTotalMm?:number;maxScrapLengthMm?:number};
-export type GioSafeConsumption = MaterialConsumption & {source:"giosafe-calibrated";exteriorM2:number;systems:number;facades:number};
+export type GioSafeConsumptionSettings = {kerfMm?:number;trimTotalMm?:number;maxScrapLengthMm?:number;allowShortHeightExtrapolation?:boolean};
+export type GioSafeConsumption = MaterialConsumption & {source:"giosafe-calibrated"|"giosafe-extrapolated";exteriorM2:number;systems:number;facades:number};
 const MAX_SYSTEMS = 500;
 
-/** Every item must fit the observed 2800–3500 × 2200–2800 mm rectangle and
- * exact observed Gio-Safe construction. Legacy sample interpolation is an
- * estimate, never a bill of materials or permission to manufacture. */
+/** Strict default: observed 2800–3500 × 2200–2800 mm rectangle.
+ * Optional financial-only extrapolation extends ONLY the lower height to
+ * 2000 mm (200 mm / 9.1% below the lowest observed 2200 mm), covering the
+ * user's 3000×2000 example without extending the observed width/upper limit.
+ * Same construction and every other guard still apply. Not a bill of
+ * materials, official cutting rule or permission to manufacture. */
 export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], options:GioSafeConsumptionSettings={}):GioSafeConsumption|null {
   if(!items.length||items.length>MAX_SYSTEMS)return null;
   const kerfMm=options.kerfMm??3,trimTotalMm=options.trimTotalMm??20,maxScrapLengthMm=options.maxScrapLengthMm??300;
   if(![kerfMm,trimTotalMm,maxScrapLengthMm].every(n=>Number.isFinite(n)&&n>=0)||kerfMm>20||trimTotalMm>160||maxScrapLengthMm>2000)return null;
   const grouped=new Map<string,{stockMm:number;kgPerMm:number;lengths:number[]}>();
-  let glassM2=0,netKg=0,wasteKg=0,exteriorM2=0,systems=0;
+  let glassM2=0,netKg=0,wasteKg=0,exteriorM2=0,systems=0,extrapolated=false;
   for(const item of items){
     const count=Number(item.quantity);
     if(!Number.isSafeInteger(count)||count<1||systems+count>MAX_SYSTEMS)return null;
     const draft=calibratedGioSafeDraft(item);
-    if(!draft?.insideObservedRange||!draft.remainderObserved||draft.profiles.length!==GIOSAFE_REFERENCE_PROFILES.length)return null;
+    if(!draft||!draft.remainderObserved||draft.profiles.length!==GIOSAFE_REFERENCE_PROFILES.length)return null;
+    if(!draft.insideObservedRange){
+      const w=Number(item.widthCm)*10,h=Number(item.heightCm)*10;
+      if(options.allowShortHeightExtrapolation!==true||w<2800||w>3500||h<2000||h>=2200)return null;
+      extrapolated=true;
+    }
     // A stale or different selected document must not be silently ignored.
     if(item.glassReferenceId&&matchingGioSafeReference(item)?.id!==item.glassReferenceId)return null;
     const glassTotal=draft.glass.reduce((sum,row)=>sum+row.perSystem,0);
@@ -59,7 +67,7 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
     wasteKg+=optimized.waste*group.kgPerMm;
   }
   if(![glassM2,netKg,exteriorM2].every(n=>Number.isFinite(n)&&n>0)||!Number.isFinite(wasteKg)||wasteKg<0)return null;
-  return {source:"giosafe-calibrated",glassM2,netKg,wasteKg,exteriorM2,systems,facades:items.length};
+  return {source:extrapolated?"giosafe-extrapolated":"giosafe-calibrated",glassM2,netKg,wasteKg,exteriorM2,systems,facades:items.length};
 }
 
 /** Enter an explicit net rate without thousands separators; accepts TR comma

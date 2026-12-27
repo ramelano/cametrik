@@ -1998,7 +1998,7 @@ export default function App() {
   const [studioStep, setStudioStep] = useState(0);
   const [studioPreview, setStudioPreview] = useState(false);
   const [memberSettingsSection, setMemberSettingsSection] = useState("profile");
-  const [quoteValidationMode, setQuoteValidationMode] = useState<"save" | "items" | "current" | "customer" | null>(null);
+  const [quoteValidationMode, setQuoteValidationMode] = useState<"save" | "items" | "current" | "customer" | "project" | null>(null);
   const [draftAvailable, setDraftAvailable] = useState<QuoteDraft | null>(null);
   const [draftStatus, setDraftStatus] = useState<"idle" | "saved" | "failed">("idle");
   const draftOwnerRef = useRef("");
@@ -2012,7 +2012,8 @@ export default function App() {
   const [orderCode, setOrderCode] = useState(
     `${DEFAULT_FIRM_SETTINGS.orderPrefix}-${DEFAULT_FIRM_SETTINGS.nextOrderNumber}`
   );
-  const [projectTitle, setProjectTitle] = useState("Motorlu Giyotin");
+  const [orderCodeAutomatic,setOrderCodeAutomatic] = useState(true);
+  const [projectTitle, setProjectTitle] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
@@ -2433,7 +2434,6 @@ export default function App() {
     const found = SYSTEM_SERIES.find((s) => s.id === newSeriesId);
     if (found) {
       setCustomUnitPrice(found.defaultUnitPrice);
-      setProjectTitle(prev => !prev.trim() || SYSTEM_SERIES.some(series => series.shortName === prev) ? found.shortName : prev);
       if (found.category === "Giyotin") {
         setMotorized(true);
         setPanels(3);
@@ -2502,7 +2502,7 @@ export default function App() {
     currentDraftItem, editingItemId,
   ).map(normalizeQuoteItem), [basketItems, currentDraftItem, editingItemId]);
 
-  const draftValues = { editingQuoteId, editingItemId, orderCode, projectTitle, customerName, customerPhone, customerAddress,
+  const draftValues = { editingQuoteId, editingItemId, orderCode, orderCodeAutomatic, projectTitle, customerName, customerPhone, customerAddress,
     selectedArchiveCustomerId: selectedArchiveCustomer?.id || "", selectedCategory, facadeName, selectedSeriesId, widthCm, heightCm,
     panels, openingDirection, angleDeg, quantity, glassType, glassColor, aluminumColor, motorized, customUnitPrice, glassReferenceId, basketItems,
     discountPercent, vatIncluded, showValidity, validityDays, quoteTerms, siteCity, travelCost, teamSize, workDays, profitTier,
@@ -2516,7 +2516,7 @@ export default function App() {
   const restoreDraftFields = (values: Record<string, any>) => {
     setStudioStep(0); setStudioPreview(false);
     setQuoteValidationMode(null);
-    setGlassReferenceId(""); setTargetProfitPct(30);
+    setGlassReferenceId(""); setTargetProfitPct(30); setOrderCodeAutomatic(values.orderCodeAutomatic===true);
     const setters: Record<string, (value: any) => void> = { editingQuoteId: setEditingQuoteId, editingItemId: setEditingItemId, orderCode: setOrderCode,
       projectTitle: setProjectTitle, customerName: setCustomerName, customerPhone: setCustomerPhone, customerAddress: setCustomerAddress,
       selectedCategory: setSelectedCategory, facadeName: setFacadeName, selectedSeriesId: setSelectedSeriesId, widthCm: setWidthCm,
@@ -2534,7 +2534,7 @@ export default function App() {
   const clearDraftFields = (prefillCustomer?: any) => {
     const system = SYSTEM_SERIES.find(s => s.id === "giosafe-giyotin") || SYSTEM_SERIES[0];
     const nextCode = nextAvailableOrderCode();
-    restoreDraftFields({ editingQuoteId: null, editingItemId: null, orderCode: nextCode, projectTitle: system.shortName,
+    restoreDraftFields({ editingQuoteId: null, editingItemId: null, orderCode: nextCode, orderCodeAutomatic:true, projectTitle: "",
       customerName: prefillCustomer?.name || "", customerPhone: prefillCustomer?.phone || "", customerAddress: prefillCustomer?.address || prefillCustomer?.addresses?.[0] || "",
       selectedCategory: system.category, facadeName: "1. Salon Balkonu", selectedSeriesId: system.id, widthCm: 0, heightCm: 0,
       panels: 3, openingDirection: defaultOpeningDirection(system.mechType), angleDeg: 0, quantity: 1, glassType: "4+12+4",
@@ -2897,6 +2897,15 @@ export default function App() {
     const generated = nextProjectCode({ ...workshopSettings, projectCodePrefix: workshopSettings.projectCodePrefix || firmSettings.orderPrefix || "PRJ", projectCodeNext: Math.max(workshopSettings.projectCodeNext || 1, Number(numberFloor || 1)) }, used);
     return generated.code;
   };
+  // A fresh form may mount before remote tenant settings, quotes and trash arrive.
+  // Only refresh an untouched, app-generated identifier; preserve manual/draft edits.
+  useEffect(()=>{
+    if(!draftUsername||draftReadyFor!==draftUsername||editingQuoteId||!orderCodeAutomatic||(draftAvailable&&!draftResumeRef.current))return;
+    const next=nextAvailableOrderCode();
+    if(next===orderCode)return;
+    if(!draftIsDirty)draftBaselineRef.current=JSON.stringify({...draftValues,orderCode:next});
+    setOrderCode(next);
+  },[draftUsername,draftReadyFor,editingQuoteId,orderCodeAutomatic,orderCode,quotes,trash,firmSettings.nextOrderNumber,firmSettings.orderPrefix,workshopSettings.projectCodeNext,workshopSettings.projectCodePrefix,draftAvailable]);
 
   // Reload of a member page: restore the signed-in firm's local data (not the default firm).
   useEffect(() => {
@@ -3234,7 +3243,7 @@ export default function App() {
       id: existing?.id || editingQuoteId || (crypto.randomUUID?.() || `q-${Date.now()}`),
       orderCode: orderCode.trim(),
       date: new Date().toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" }),
-      projectTitle: projectTitle.trim() || activeSeriesObj.shortName,
+      projectTitle: String(projectTitle||"").trim(),
       customerName: cleanCustomerName(customerName) || "Sayın Müşteri",
       customerPhone: persistPhone(customerPhone),
       customerAddress: customerAddress.trim(), vatIncluded, vatRate: studioVatRate,
@@ -3249,21 +3258,23 @@ export default function App() {
     const contact = resolveQuoteCustomer(customers, { name: customerName, phone: customerPhone, selectedId: selectedArchiveCustomer?.id, previousName: existing?.customerName, previousPhone: existing?.customerPhone });
     return { existing, contact };
   };
-  const quoteIssuesFor = (mode: "save" | "items" | "current" | "customer" | null): QuoteValidationIssue[] => {
+  const quoteIssuesFor = (mode: "save" | "items" | "current" | "customer" | "project" | null): QuoteValidationIssue[] => {
     if (!mode) return [];
     const issues: QuoteValidationIssue[] = [];
     const add = (field: string, message: string) => issues.push({ target: `quote-field-${field}`, message });
-    if (mode === "save" || mode === "customer") {
+    if (mode === "save" || mode === "customer" || mode === "project") {
       const { existing, contact } = currentQuoteContact();
       if (editingQuoteId && !existing) add("form", "Düzenlenen teklif bulunamadı. Yeni teklif oluşturun.");
-      const code = String(orderCode ?? "").trim();
-      if (!code) add("orderCode", "Sipariş kodu boş bırakılamaz.");
-      else if ([...quotes, ...trash.map(entry => entry.data).filter(Boolean)].some(q => q.id !== existing?.id && String(q.orderCode || "").trim().toLocaleLowerCase("tr") === code.toLocaleLowerCase("tr"))) add("orderCode", "Bu sipariş kodu kullanılmış. Benzersiz bir kod girin.");
-      else if (existing && existing.orderCode !== code) add("orderCode", "Kayıtlı teklifin sipariş kodu değiştirilemez.");
       if (!existing && !studioSelectedCustomer) add("customerName", "Önce kayıtlı bir müşteri seçin veya yeni müşteriyi kaydedin.");
       else if (contact.error) add(contact.field || "customerName", contact.error);
       else if (existing && customerNameKey(existing.customerName) !== customerNameKey(contact.name)) add("customerName", "Kayıtlı teklifin müşterisi değiştirilemez. Yeni müşteriye yeni teklif oluşturun.");
       if (mode==="customer") return issues;
+      const code = String(orderCode ?? "").trim();
+      if (!code) add("orderCode", "Sipariş kodu boş bırakılamaz.");
+      else if ([...quotes, ...trash.map(entry => entry.data).filter(Boolean)].some(q => q.id !== existing?.id && String(q.orderCode || "").trim().toLocaleLowerCase("tr") === code.toLocaleLowerCase("tr"))) add("orderCode", "Bu sipariş kodu kullanılmış. Benzersiz bir kod girin.");
+      else if (existing && existing.orderCode !== code) add("orderCode", "Kayıtlı teklifin sipariş kodu değiştirilemez.");
+      if(!String(projectTitle||"").trim() && (!existing || String(existing.projectTitle||"").trim())) add("projectTitle","Proje adını girin.");
+      if (mode==="project") return issues;
       if (!Number.isFinite(Number(discountPercent)) || Number(discountPercent) < 0 || Number(discountPercent) > 60) add("discountPercent", "İskonto %0 ile %60 arasında olmalıdır.");
     }
     const items = mode === "current" ? [currentDraftItem] : effectiveItems;
@@ -3279,7 +3290,7 @@ export default function App() {
   };
   const quoteIssues = quoteIssuesFor(quoteValidationMode);
   const focusQuoteIssue = (target: string) => {
-    const step = (["quote-field-discountPercent","quote-field-unitPrice"].includes(target)||target.startsWith("quote-price-")) ? 5 : target === "quote-field-orderCode" ? 1 : ["quote-field-customerName","quote-field-customerPhone","quote-field-form"].includes(target) ? 0 : 3;
+    const step = (["quote-field-discountPercent","quote-field-unitPrice"].includes(target)||target.startsWith("quote-price-")) ? 5 : ["quote-field-orderCode","quote-field-projectTitle"].includes(target) ? 1 : ["quote-field-customerName","quote-field-customerPhone","quote-field-form"].includes(target) ? 0 : 3;
     setStudioStep(step);
     requestAnimationFrame(() => {
       const original=document.getElementById(target);
@@ -3290,7 +3301,7 @@ export default function App() {
       field.focus({ preventScroll: true });
     });
   };
-  const checkQuoteForm = (mode: "save" | "items" | "current" | "customer") => {
+  const checkQuoteForm = (mode: "save" | "items" | "current" | "customer" | "project") => {
     const issues = quoteIssuesFor(mode);
     setQuoteValidationMode(issues.length ? mode : null);
     if (!issues.length) return true;
@@ -3299,7 +3310,7 @@ export default function App() {
     return false;
   };
   const goToStudioStep=(step:number)=>{
-    if(step>0&&!checkQuoteForm("customer"))return;
+    if(step>studioStep&&step>0&&!checkQuoteForm(step>1?"project":"customer"))return;
     if(step>=4 && step>studioStep){
       if(studioStep===3 && basketItems.length>0 && !editingItemId && (Number(widthCm)>0 || Number(heightCm)>0)){
         if(!checkQuoteForm("current"))return;
@@ -3457,8 +3468,8 @@ export default function App() {
     setSiteCity(q.siteCity || firmSettings.cityTariffs?.[0]?.city || "Merkez");
     setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize ?? 2)); setWorkDays(Number(q.workDays ?? 1));
     setRefreshCostEstimate(false); setLaborKind(q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install"); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
-    setOrderCode(q.orderCode);
-    setProjectTitle(q.projectTitle);
+    setOrderCode(q.orderCode); setOrderCodeAutomatic(false);
+    setProjectTitle(q.projectTitle || "");
     setCustomerName(q.customerName);
     setCustomerPhone(persistPhone(q.customerPhone) || q.customerPhone || "");
     setCustomerAddress(q.customerAddress || "");
@@ -4333,19 +4344,20 @@ export default function App() {
                         {...quoteFieldProps("orderCode", true)}
                           value={orderCode}
                         readOnly={Boolean(editingQuoteId)}
-                        onChange={(e) => setOrderCode(e.target.value)}
+                        onChange={(e) => {setOrderCodeAutomatic(false);setOrderCode(e.target.value);}}
                         className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-bold text-white focus:border-amber-500 focus:outline-none"
                       />
                         {quoteFieldError("orderCode")}
                     </div>
                     <div>
-                      <label htmlFor="quote-project-title" className="block text-[11px] text-slate-400 mb-1">Proje Adı</label>
+                      <label htmlFor="quote-field-projectTitle" className="block text-[11px] text-slate-400 mb-1">Proje Adı</label>
                       <input
-                        type="text" id="quote-project-title"
+                        type="text" {...quoteFieldProps("projectTitle",!editingQuoteId)} placeholder="Proje adı"
                         value={projectTitle}
                         onChange={(e) => setProjectTitle(e.target.value)}
                         className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white focus:border-amber-500 focus:outline-none"
                       />
+                      {quoteFieldError("projectTitle")}
                     </div>
                   </div>
 
@@ -4600,7 +4612,7 @@ export default function App() {
 
                   <section id="studio-step-4" tabIndex={-1} className="ml-studio-step" aria-label="Çizim" hidden={studioStep !== 4}>
                     <h3 className="ml-wizard-title">Çizim ve düzenle</h3>
-                    <GlassMeasurementGuide items={effectiveItems} allowanceMm={workshopSettings.cutAllowanceMm} />
+                    <GlassMeasurementGuide compact items={effectiveItems} allowanceMm={workshopSettings.cutAllowanceMm} />
                     {(!basketItems.length||editingItemId) && ["giosafe-giyotin","alya-katlanir","slide-leon-surme"].includes(activeSeriesObj.id) && <details className="ml-disclosure ml-measure-review" aria-label="Belge ölçü referansı">
                       <summary>Belge referansı (isteğe bağlı)</summary>
                       <details className="ml-measure-profiles"><summary>ⓘ Örnek ölçüler ve referans bilgisi</summary><p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500, 3500 × 2800, 2800 × 2301 (Füme+Şeffaf) ve 3127 × 2537 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için yedi Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p><p>Seçilmediğinde tahmin gösterilir; Gio-Safe uygun yapılandırmada Winnice örneklerine dayalıdır. Üretim onayı ayrıca gerekir.</p></details>
@@ -4675,6 +4687,7 @@ export default function App() {
                   </details>
                   {/* GEÇERLİLİK SÜRESİ & KDV */}
                   <div className="space-y-3 bg-slate-950/60 border border-slate-800 rounded-2xl p-3.5">
+                    <details className="ml-disclosure"><summary>Teklif şartları ve geçerlilik</summary>
                     <div className="flex flex-wrap items-center justify-between gap-4">
                       <IOSSwitch
                         checked={showValidity}
@@ -4703,8 +4716,8 @@ export default function App() {
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
-                      <div className="sm:col-span-2">
+                    <div className="grid grid-cols-1 gap-3 items-start">
+                      <div className="min-w-0">
                         <label className="block text-[11px] text-slate-400 mb-1">
                           Teklif Şartları
                         </label>
@@ -4717,6 +4730,8 @@ export default function App() {
 
                         {/(?:KDV\s*(?:DAH[İI]L|HAR[İI]Ç))/iu.test(normalizeQuoteTerms(quoteTerms)) && <p role="status" className="text-xs text-amber-300">Şart metninde ayrıca KDV ifadesi bulunuyor. Satış toplamıyla çelişmediğini kontrol edin.</p>}
                       </div>
+                    </div>
+                    </details>
                       <div>
                         <label htmlFor="quote-field-discountPercent" className="block text-[11px] text-slate-400 mb-1">İskonto (%)</label>
                         <input
@@ -4730,7 +4745,6 @@ export default function App() {
                         />
                         {quoteFieldError("discountPercent")}
                       </div>
-                    </div>
                   </div>
 
                   </section>
