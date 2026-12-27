@@ -4,6 +4,8 @@ import { useIdleSession, type IdleEndReason } from "./lib/use-idle-session";
 import IdleSessionWarning from "./components/IdleSessionWarning";
 import { useDesktopNavigation } from "./lib/use-desktop-navigation";
 import RailTooltip from "./components/RailTooltip";
+import FirmLogoUpload from "./components/FirmLogoUpload";
+import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
 import { matchingDocumentReference, selectedDocumentReference, documentStockMm, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
@@ -3468,29 +3470,25 @@ export default function App() {
     if (quotes.some((quote) => Number(quote.deposit || 0) > 0)) setQuotes((prev) => prev.map((quote) => Number(quote.deposit || 0) > 0 ? { ...quote, deposit: 0 } : quote));
   }, [viewMode, financeEnabled, tenantCloudReady, financeExtras.recurring, quotes, financeEntries, deletedFinanceIds, todayDate]);
 
-  const handleLogoUpload = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const localLogo = String(reader.result || "");
-      setFirmSettings((prev) => ({ ...prev, logoUrl: localLogo }));
-      if (supabase) {
-        void (async () => {
-          try {
-            const tenant = cloudTenantId ? { id: cloudTenantId } : await fetchTenant(activeTenantUsername);
-            if (tenant?.id) {
-              const publicUrl = await uploadFirmLogo(tenant.id, file);
-              if (publicUrl) setFirmSettings((prev) => ({ ...prev, logoUrl: publicUrl }));
-            }
-            showToast("Firma logosu buluta yüklendi; PDF çıktılarında aktif.");
-          } catch {
-            showToast("Logo yerel olarak kaydedildi; Storage erişilemediği için cihazdaki sürüm kullanılacak.");
-          }
-        })();
-      } else showToast("Firma logosu güncellendi! PDF çıktılarında aktif.");
-    };
-    reader.readAsDataURL(file);
+  const handleLogoUpload = ({ file, dataUrl }: LogoChoice) => {
+    if (supportReadOnlyRef.current) return;
+    const username = firmSettings.username;
+    setFirmSettings((prev) => ({ ...prev, logoUrl: dataUrl }));
+    if (supabase) {
+      void (async () => {
+        try {
+          const tenant = cloudTenantId ? { id: cloudTenantId } : await fetchTenant(activeTenantUsername);
+          if (!tenant?.id) throw new Error("Firma bulunamadı.");
+          const publicUrl = await uploadFirmLogo(tenant.id, file);
+          if (!publicUrl) throw new Error("Logo yüklenemedi.");
+          // A late upload must not overwrite a newer choice, removal or another firm.
+          setFirmSettings((prev) => prev.username === username && prev.logoUrl === dataUrl ? { ...prev, logoUrl: publicUrl } : prev);
+          showToast("Firma logosu buluta yüklendi; PDF çıktılarında aktif.");
+        } catch {
+          showToast("Logo yerel olarak kaydedildi; Storage erişilemediği için cihazdaki sürüm kullanılacak.");
+        }
+      })();
+    } else showToast("Firma logosu güncellendi! PDF çıktılarında aktif.");
   };
 
   const syncLocalDataToCloud = async () => {
@@ -3670,7 +3668,7 @@ export default function App() {
       {legalDoc && <LegalPage doc={legalDoc} onClose={closeLegal} />}
       {viewMode !== "admin" && <CookieBanner />}
       {logoutDialogOpen && <div className="no-print fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center"><LogOut className="w-5 h-5" /></div><div><h3 className="text-sm font-bold text-white">Çıkış yapmak istiyor musunuz?</h3><p className="text-xs text-slate-400 mt-1">Oturumunuz güvenli şekilde kapatılacak.</p></div></div><div className="flex justify-end gap-2"><button type="button" onClick={closeOverlay} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Vazgeç</button><button type="button" onClick={() => finishWorkspaceSession("manual")} className="px-3.5 py-2 rounded-lg bg-amber-500 text-xs font-bold text-slate-950">Çıkış Yap</button></div></div></div>}
-      {onboardingOpen && viewMode === "member" && <div className="no-print fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4"><div><div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">İLK GİRİŞ KURULUMU</div><h2 className="text-xl font-black text-white">Kurum Profilini Tamamla</h2><p className="text-xs text-slate-400 mt-1">Bu bilgiler teklif ve A4 PDF antetinde kullanılacaktır.</p></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[["companyName","Kurum / Firma Adı"],["ownerName","Yetkili Adı"],["phone","Telefon"],["email","E-posta"],["cityDistrict","Şehir / İlçe"],["address","Açık Adres"]].map(([key,label]) => <div key={key}><label className="block text-[11px] text-slate-400 mb-1">{label}</label><input value={onboardingForm[key]} onChange={(e) => setOnboardingForm((v) => ({ ...v, [key]: e.target.value }))} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /></div>)}</div><div className="space-y-2"><label className="block text-[11px] text-slate-400">Firma Logosu (görsel yükleme, URL veya kısa monogram)</label><input value={onboardingForm.logoUrl} onChange={(e) => setOnboardingForm((v) => ({ ...v, logoUrl: e.target.value }))} placeholder="https://... veya ML" className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /><label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-bold cursor-pointer"><Upload className="w-3.5 h-3.5" /> Görsel yükle<input type="file" accept="image/png,image/jpeg,image/svg+xml" className="hidden" onChange={(e) => { const file=e.target.files?.[0]; if (!file) return; const reader=new FileReader(); reader.onload=()=>setOnboardingForm((v)=>({...v,logoUrl:String(reader.result||"")})); reader.readAsDataURL(file); }} /></label></div><div className="flex justify-end gap-2"><button type="button" onClick={() => { setFirmSettings((v) => ({ ...v, onboardingCompleted: true })); closeOverlay(); }} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Daha sonra</button><button type="button" onClick={() => { const completed = { ...onboardingForm, companyName: onboardingForm.companyName.trim() || firmSettings.companyName, phone: persistPhone(onboardingForm.phone) || onboardingForm.phone, address: onboardingForm.address.trim(), onboardingCompleted: true }; setFirmSettings((v) => normalizeSettings({ ...v, ...completed, watermarkText: completed.companyName })); setSiteCity(onboardingForm.cityDistrict || siteCity); closeOverlay(); showToast("Kurum profili kaydedildi; teklif ve PDF anteti güncellendi."); }} className="px-4 py-2 rounded-lg bg-amber-500 text-xs font-extrabold text-slate-950">Profili Kaydet</button></div></div></div>}
+      {onboardingOpen && viewMode === "member" && <div className="no-print fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4"><div><div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">İLK GİRİŞ KURULUMU</div><h2 className="text-xl font-black text-white">Kurum Profilini Tamamla</h2><p className="text-xs text-slate-400 mt-1">Bu bilgiler teklif ve A4 PDF antetinde kullanılacaktır.</p></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[["companyName","Kurum / Firma Adı"],["ownerName","Yetkili Adı"],["phone","Telefon"],["email","E-posta"],["cityDistrict","Şehir / İlçe"],["address","Açık Adres"]].map(([key,label]) => <div key={key}><label className="block text-[11px] text-slate-400 mb-1">{label}</label><input value={onboardingForm[key]} onChange={(e) => setOnboardingForm((v) => ({ ...v, [key]: e.target.value }))} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /></div>)}</div><div className="space-y-2"><label className="block text-[11px] text-slate-400">Firma Logosu (görsel yükleme, URL veya kısa monogram)</label><input value={onboardingForm.logoUrl.startsWith("data:") ? "" : onboardingForm.logoUrl} onChange={(e) => setOnboardingForm((v) => ({ ...v, logoUrl: e.target.value }))} placeholder={onboardingForm.logoUrl.startsWith("data:") ? "Logo dosyası seçildi" : "https://... veya ML"} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /><FirmLogoUpload label="Görsel yükle" onChoose={({ dataUrl }) => setOnboardingForm((v) => ({ ...v, logoUrl: dataUrl }))} />{onboardingForm.logoUrl.startsWith("data:") && <img className="ml-onboarding-logo" src={onboardingForm.logoUrl} alt="Seçilen firma logosu" />}</div><div className="flex justify-end gap-2"><button type="button" onClick={() => { setFirmSettings((v) => ({ ...v, onboardingCompleted: true })); closeOverlay(); }} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Daha sonra</button><button type="button" onClick={() => { const completed = { ...onboardingForm, companyName: onboardingForm.companyName.trim() || firmSettings.companyName, phone: persistPhone(onboardingForm.phone) || onboardingForm.phone, address: onboardingForm.address.trim(), onboardingCompleted: true }; setFirmSettings((v) => normalizeSettings({ ...v, ...completed, watermarkText: completed.companyName })); setSiteCity(onboardingForm.cityDistrict || siteCity); closeOverlay(); showToast("Kurum profili kaydedildi; teklif ve PDF anteti güncellendi."); }} className="px-4 py-2 rounded-lg bg-amber-500 text-xs font-extrabold text-slate-950">Profili Kaydet</button></div></div></div>}
       {/* ==================================================================== */}
       {/* VIEW 1: MARH-LAB PAZARLAMA & SAAS VİTRİN ANA EKRANI                  */}
       {/* ==================================================================== */}
@@ -3788,7 +3786,7 @@ export default function App() {
                       <img
                         src={firmSettings.logoUrl}
                         alt={firmSettings.companyName}
-                        className="w-full h-full object-contain bg-white p-1"
+                        className="w-full h-full object-contain p-1"
                       />
                     ) : (
                       <span className="text-sm">{firmInitials(firmSettings.companyName)}</span>
@@ -3847,7 +3845,7 @@ export default function App() {
               </div>
             </header>
 
-            {/* iOS tarzı yüzen alt sekme çubuğu (yalnız telefon genişliğinde görünür) */}
+            {/* Telefon ve tablet için yüzen alt sekme çubuğu */}
             <nav className="lg-tabbar lg-glass lg-refract no-print" aria-label="Alt sekme çubuğu">
               {[
                 { tab: "home", label: "Özet", icon: Layers },
@@ -5217,17 +5215,8 @@ export default function App() {
                         <p className="text-[11px] text-slate-400">
                           PDF sağ üst köşede ve sayfa ortası filigranda görünür.
                         </p>
-                        <div className="flex items-center gap-2">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-bold cursor-pointer">
-                            <Upload className="w-3.5 h-3.5" />
-                            Logo Yükle / Değiştir
-                            <input
-                              type="file"
-                              accept="image/png,image/jpeg,image/svg+xml"
-                              className="hidden"
-                              onChange={handleLogoUpload}
-                            />
-                          </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <FirmLogoUpload onChoose={handleLogoUpload} disabled={Boolean(adminSupportFirm)} />
                           {firmSettings.logoUrl && (
                             <button
                               type="button"
