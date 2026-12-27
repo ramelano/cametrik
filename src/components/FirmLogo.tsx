@@ -2,15 +2,8 @@ import { useState } from "react";
 import { firmInitials } from "../lib/brand";
 import "./firm-logo.css";
 
-/** A profile's legacy logo field can also contain a short monogram, not an image URL. */
-export function firmLogoSource(value: unknown): string {
-  const src = String(value ?? "").trim();
-  if (/^(?:https?:\/\/|blob:)/i.test(src) || /^data:image\/[a-z0-9.+-]+[;,]/i.test(src)) return src;
-  // Only conventional same-origin paths are accepted here. A filename-like
-  // suffix must never turn an unsupported URL scheme into an image source.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith("//") || /[\u0000-\u0020<>"'`\\]/.test(src)) return "";
-  return /^(?:\/|\.\.?\/)/.test(src) || /\.(?:png|jpe?g|svg|webp|gif|avif|ico)(?:[?#].*)?$/i.test(src) ? src : "";
-}
+import { documentLogoSource } from "../lib/document-style";
+export const firmLogoSource = documentLogoSource;
 
 type Props = {
   src?: string | null;
