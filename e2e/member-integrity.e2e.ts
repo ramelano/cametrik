@@ -163,6 +163,11 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
   await page.getByLabel("1. cam rengi",{exact:true}).selectOption("Füme");await page.getByLabel("2. cam rengi",{exact:true}).selectOption("Şeffaf");
   await expect(page.getByLabel("Cam Rengi",{exact:true})).toHaveValue("Füme+Şeffaf");
+  const referencePanel=page.getByLabel("Belge ölçü referansı",{exact:true});
+  await expect(referencePanel.getByText(/3000 × 2500, 3250 × 2200/)).not.toBeVisible();
+  await referencePanel.getByText("ⓘ Örnek ölçüler ve referans bilgisi",{exact:true}).click();
+  await expect(referencePanel.getByText(/3000 × 2500, 3250 × 2200/)).toBeVisible();
+  await referencePanel.getByText("ⓘ Örnek ölçüler ve referans bilgisi",{exact:true}).click();
   await page.getByLabel(/Aynı yapılandırmayı kontrol ettim/).check();
   await expect(page.getByLabel("Tahmini cam ölçüsü ve hesaplama")).toContainText("2644 × 686 mm");
   await page.getByRole("button",{name:/Fiyat ve teklif/}).click();await costDetails(page);
@@ -287,4 +292,48 @@ test("mobile glass review guides user to the first missing row, opens details, f
   await price.fill("1950");await expect(price).toHaveAttribute("aria-invalid","false");
   await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
   // No order committed, no actual supplier or account touched.
+});
+
+test("glass calculation disclosures stay closed in linked order; drawing, totals and safety remain visible",async({page})=>{
+  const source={...qaQuote,id:"q-guide",orderCode:"QA-GUIDE",items:[
+    {...facade(1),facadeName:"Salon Balkonu",widthCm:325,heightCm:250,quantity:3,angleDeg:0,holeNote:""},
+    {...facade(2),facadeName:"Genel tahmin",seriesId:"generic",widthCm:120,heightCm:200,quantity:1,angleDeg:90,holeNote:""},
+    {...qaQuote.items[0],facadeName:"Belge örneği",angleDeg:0},
+  ]};
+  await seed(page,{"marhlab.tenant.qa.quotes":[source],"marhlab.tenant.qa.glass-orders":[{id:"guide-order",orderCode:"CAM-GUIDE",customerName:"SENTETIK",quoteId:source.id,quoteCode:source.orderCode,orderStatus:"draft",lines:[{id:"guide-line",widthMm:3094,heightMm:752,quantity:6,glassColor:"Şeffaf+Füme",glassFeature:"4+12+4 Isıcam Temper+Rodaj",note:"QA",holeNote:"",measureSource:"estimate"}]}]});
+  await page.goto("/#/member/glass");await page.getByText("CAM-GUIDE",{exact:true}).click();
+  const guide=page.getByRole("region",{name:"Tahmini cam ölçüsü ve hesaplama"});
+  await expect(guide).toBeVisible();
+  const method=guide.getByText("ⓘ Hesaplama yöntemi",{exact:true});
+  const calibrated=guide.locator("article").nth(0);
+  const generic=guide.locator("article").nth(1);
+  const exact=guide.locator("article").nth(2);
+  for(const width of [1440,390]){
+    await page.setViewportSize({width,height:900});
+    await expect(guide.getByText("TAHMİNİ · ÜRETİM ÖLÇÜSÜ DEĞİL",{exact:true})).toBeVisible();
+    await expect(calibrated.getByRole("img")).toBeVisible();
+    await expect(calibrated.getByText("Toplam 9 cam · 20,97 m²",{exact:true})).toBeVisible();
+    await expect(calibrated.getByText("Tahmini ölçü · üretici/usta teyidi zorunlu.",{exact:true})).toBeVisible();
+    await expect(guide.getByText(/Teklifte girilen ölçü mm/)).not.toBeVisible();
+    await expect(calibrated.getByText("Örneklerden çıkarılan tahmini en farkı:",{exact:true})).not.toBeVisible();
+    const deduction=calibrated.getByText("ⓘ Ölçü düşümü ve hesaplama detayı",{exact:true});
+    await method.click();await expect(guide.getByText(/Teklifte girilen ölçü mm/)).toBeVisible();
+    await method.click();await expect(guide.getByText(/Teklifte girilen ölçü mm/)).not.toBeVisible();
+    await deduction.focus();await deduction.press("Enter");
+    await expect(calibrated.getByText("Örneklerden çıkarılan tahmini en farkı:",{exact:true})).toBeVisible();
+    await deduction.press("Space");
+    await expect(calibrated.getByText("Örneklerden çıkarılan tahmini en farkı:",{exact:true})).not.toBeVisible();
+    await expect(generic.getByText(/Köşe açısı 90°/)).toBeVisible();
+    await expect(generic.getByText("Cam eni:",{exact:true})).not.toBeVisible();
+    await generic.getByText("ⓘ Ölçü düşümü ve hesaplama detayı",{exact:true}).click();
+    await expect(generic.getByText("Cam eni:",{exact:true})).toBeVisible();
+    await generic.getByText("ⓘ Ölçü düşümü ve hesaplama detayı",{exact:true}).click();
+    await expect(exact.getByText("Belge referansı · üretim öncesi onay gerekir.",{exact:true})).toBeVisible();
+    await expect(exact.getByText(/Bu ölçüler aynı ebatlı belgeden/)).not.toBeVisible();
+    await exact.getByText("ⓘ Kaynak ve kapsam",{exact:true}).click();
+    await expect(exact.getByText(/Bu ölçüler aynı ebatlı belgeden/)).toBeVisible();
+    await exact.getByText("ⓘ Kaynak ve kapsam",{exact:true}).click();
+    await expect(page.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/)).toBeDisabled();
+    expect(await guide.evaluate(el=>el.scrollWidth <= el.clientWidth+2)).toBeTruthy();
+  }
 });

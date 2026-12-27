@@ -10,7 +10,7 @@ export function GlassMeasurementGuide({ items, allowanceMm }: { items: unknown; 
   if (!estimates.length) return null;
   return <section className="ml-measure-guide" aria-label="Tahmini cam ölçüsü ve hesaplama">
     <header><strong>Cam ölçüsü nasıl hesaplanıyor?</strong><span className="ml-measure-tag">TAHMİNİ · ÜRETİM ÖLÇÜSÜ DEĞİL</span></header>
-    <p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması yedi Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p>
+    <details className="ml-measure-profiles"><summary>ⓘ Hesaplama yöntemi</summary><p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması yedi Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p></details>
     {estimates.map(({item, cut, copies, valid, reason, reference, calibrated, rows}, index) => <article key={index} className="ml-measure-item">
       <strong>{item.facadeName || `Cephe ${index + 1}`} · {item.seriesName || systemLabels[cut.type] || (cut.type ? "Bilinmeyen sistem" : "Eski kayıt / sistem belirtilmemiş")}</strong>
       {!valid ? <p role="status" className="ml-measure-error">{reason} Otomatik aktarım yapılamaz.</p> : reference || calibrated ? <>
@@ -33,9 +33,11 @@ export function GlassMeasurementGuide({ items, allowanceMm }: { items: unknown; 
           </svg>}
           <div className="ml-measure-math">
             {rows.map(row => <p key={row.position}><b>{row.position}:</b> {fmt(row.widthMm)} × {fmt(row.heightMm)} mm · {fmt(row.quantity)} adet · {fmt(row.widthMm*row.heightMm*row.quantity/1000000)} m²</p>)}
-            {cut.horizontal ? <p><b>{reference?"Belgedeki gözlenen en farkı:":"Örneklerden çıkarılan tahmini en farkı:"}</b> {fmt(cut.width)} − {rows[0].widthMm} = {cut.width-rows[0].widthMm} mm; alt açılır kanatta {fmt(cut.width)} − {rows[rows.length-1].widthMm} = {cut.width-rows[rows.length-1].widthMm} mm. Üç cam boyu toplamı {fmt(rows.reduce((n,row)=>n+row.heightMm*row.quantity/copies,0))} mm; dış yükseklik farkı {fmt(cut.height-rows.reduce((n,row)=>n+row.heightMm*row.quantity/copies,0))} mm.</p> : <p><b>Gözlenen düşüm:</b> {fmt(cut.width)} ÷ {cut.panels} − {fmt(rows[0].widthMm)} = {fmt(cut.width/cut.panels-rows[0].widthMm)} mm en farkı; {fmt(cut.height)} − {rows[0].heightMm} = {fmt(cut.height-rows[0].heightMm)} mm boy farkı. Bunlar yalnızca belge ölçülerinin karşılaştırmasıdır.</p>}
             <div className="ml-measure-result">Toplam {fmt(rows.reduce((n,row)=>n+row.quantity,0))} cam · {fmt(Math.round(rows.reduce((n,row)=>n+row.widthMm*row.heightMm*row.quantity/1000000,0)*100)/100)} m²</div>
-            <small>{reference?"Bu ölçüler aynı ebatlı belgeden aynen alınmıştır; genel 20 mm pay eklenmez. Üretim öncesi onay gerekir.":calibrated?.warning}</small>
+            <details className="ml-measure-profiles"><summary>ⓘ Ölçü düşümü ve hesaplama detayı</summary>{cut.horizontal ? <p><b>{reference?"Belgedeki gözlenen en farkı:":"Örneklerden çıkarılan tahmini en farkı:"}</b> {fmt(cut.width)} − {rows[0].widthMm} = {cut.width-rows[0].widthMm} mm; alt açılır kanatta {fmt(cut.width)} − {rows[rows.length-1].widthMm} = {cut.width-rows[rows.length-1].widthMm} mm. Üç cam boyu toplamı {fmt(rows.reduce((n,row)=>n+row.heightMm*row.quantity/copies,0))} mm; dış yükseklik farkı {fmt(cut.height-rows.reduce((n,row)=>n+row.heightMm*row.quantity/copies,0))} mm.</p> : <p><b>Gözlenen düşüm:</b> {fmt(cut.width)} ÷ {cut.panels} − {fmt(rows[0].widthMm)} = {fmt(cut.width/cut.panels-rows[0].widthMm)} mm en farkı; {fmt(cut.height)} − {rows[0].heightMm} = {fmt(cut.height-rows[0].heightMm)} mm boy farkı. Bunlar yalnızca belge ölçülerinin karşılaştırmasıdır.</p>}</details>
+            <small>{reference?"Belge referansı · üretim öncesi onay gerekir.":"Tahmini ölçü · üretici/usta teyidi zorunlu."}</small>
+            {calibrated && (!calibrated.insideObservedRange || !calibrated.remainderObserved) && <p className="ml-measure-error">{!calibrated.insideObservedRange && "Gözlenen ölçü aralığı dışında. "}{!calibrated.remainderObserved && "Kanat yuvarlama durumu doğrulanmadı."}</p>}
+            <details className="ml-measure-profiles"><summary>ⓘ Kaynak ve kapsam</summary><p>{reference?"Bu ölçüler aynı ebatlı belgeden aynen alınmıştır; genel 20 mm pay eklenmez. Üretim öncesi onay gerekir.":calibrated?.warning}</p>{reference && <p>{documentReferenceNote(item)}</p>}</details>
           </div>
         </div>
         <details className="ml-measure-profiles"><summary>{reference?"Belgeden alınan":"Örneklerden tahmin edilen"} profil listesi ({(reference?documentReferenceProfiles(item):calibrated?.profiles||[]).length} kalem)</summary>
@@ -43,9 +45,8 @@ export function GlassMeasurementGuide({ items, allowanceMm }: { items: unknown; 
           {(reference?documentReferenceProfiles(item):calibrated?.profiles||[]).map(([code,name,mm,perSystem])=><tr key={code+name}><td className="p-1">{code} · {name}</td><td className="text-right p-1">{mm}</td><td className="text-right p-1">{perSystem*copies}</td><td className="text-right p-1">{documentStockMm(code)} mm</td></tr>)}
           </tbody></table></div><p>{reference?"Profil kesimleri yalnızca bu yapılandırmanın kullanıcı tarafından sağlanan imalat formundan alınmıştır.":"Profil kesimleri gözlenen örneklere göre tahmindir; katalog kodu/uzunluk/adet ve uç açıları ustaca teyit edilmeden kesim yapılmaz."} Stok boyları ayrı alüminyum sipariş örneğinden alınmıştır; kesim boyu değildir.</p>
         </details>
-        {reference && <p>{documentReferenceNote(item)}</p>}
-        {documentPanelDetails(item).length>0 && <details><summary>Kanat baza ve kapak yönleri</summary>{documentPanelDetails(item).map(p=><p key={p.panel}>K{p.panel} · Baza {fmt(p.base)} mm · Sol {p.left} / Sağ {p.right}</p>)}</details>}
-        {documentAccessoryRows(item).length>0 && <details><summary>Aksesuar kontrol listesi · örnek dağılımı</summary>{documentAccessoryRows(item).map(a=><p key={a.name}>{a.name}{a.mm?` · ${fmt(a.mm)} mm`:""} × {a.quantity}</p>)}</details>}
+        {documentPanelDetails(item).length>0 && <details className="ml-measure-profiles"><summary>Kanat baza ve kapak yönleri</summary>{documentPanelDetails(item).map(p=><p key={p.panel}>K{p.panel} · Baza {fmt(p.base)} mm · Sol {p.left} / Sağ {p.right}</p>)}</details>}
+        {documentAccessoryRows(item).length>0 && <details className="ml-measure-profiles"><summary>Aksesuar kontrol listesi · örnek dağılımı</summary>{documentAccessoryRows(item).map(a=><p key={a.name}>{a.name}{a.mm?` · ${fmt(a.mm)} mm`:""} × {a.quantity}</p>)}</details>}
       </> : <>
         <div className="ml-measure-grid">
           <svg className="ml-measure-diagram" viewBox="0 0 340 225" role="img" aria-label={`Şematik cephe: ${fmt(cut.width)} mm en, ${fmt(cut.height)} mm boy, ${cut.panels} ${cut.horizontal ? "yatay cam" : "dikey kanat"}`}>
@@ -59,12 +60,13 @@ export function GlassMeasurementGuide({ items, allowanceMm }: { items: unknown; 
             <text x="170" y="207" textAnchor="middle" fill="var(--cf-muted)" fontSize="11">{cut.panels > 14 ? `${cut.panels} cam (kısaltılmış şema)` : `${cut.panels} ${cut.horizontal ? "yatay cam" : "dikey kanat"}`} · ölçekli değil</text>
           </svg>
           <div className="ml-measure-math">
-            <p><b>En:</b> {fmt(cut.width/10)} cm × 10 = {fmt(cut.width)} mm<br/><b>Boy:</b> {fmt(cut.height/10)} cm × 10 = {fmt(cut.height)} mm</p>
+            <div className="ml-measure-result">{fmt(cut.widthMm)} × {fmt(cut.heightMm)} mm · {cut.panels} × {copies} = {fmt(cut.panels * copies)} adet</div>
+            <details className="ml-measure-profiles"><summary>ⓘ Ölçü düşümü ve hesaplama detayı</summary><p><b>En:</b> {fmt(cut.width/10)} cm × 10 = {fmt(cut.width)} mm<br/><b>Boy:</b> {fmt(cut.height/10)} cm × 10 = {fmt(cut.height)} mm</p>
             <p>{cut.horizontal ? "Giyotin: yükseklik" : "Dikey kanat: genişlik"} {cut.panels} eşit parçaya bölünür. Atölye ayarındaki genel pay: <b>{fmt(cut.allowance)} mm</b>.</p>
             <p><b>Cam eni:</b> {fmt(cut.width)}{cut.horizontal ? "" : ` ÷ ${cut.panels}`} = {fmt(cut.widthBase)} − {fmt(cut.widthDeduction)} → <b>{fmt(cut.widthMm)} mm</b><br/>
               <b>Cam boyu:</b> {fmt(cut.height)}{cut.horizontal ? ` ÷ ${cut.panels}` : ""} = {fmt(cut.heightBase)} − {fmt(cut.heightDeduction)} → <b>{fmt(cut.heightMm)} mm</b></p>
-            <div className="ml-measure-result">{fmt(cut.widthMm)} × {fmt(cut.heightMm)} mm · {cut.panels} × {copies} = {fmt(cut.panels * copies)} adet</div>
-            <small>Sonuç en yakın tam mm'ye yuvarlanır. Bölünen eksenden 1 × pay; diğer eksenden 2 × pay düşülür. Pay, doğrulanmış cam/profil kataloğu ölçüsü değildir.</small>
+            <p>Sonuç en yakın tam mm'ye yuvarlanır. Bölünen eksenden 1 × pay; diğer eksenden 2 × pay düşülür. Pay, doğrulanmış cam/profil kataloğu ölçüsü değildir.</p></details>
+            <small>Genel tahmin · üretici/usta teyidi gerekir.</small>
           </div>
         </div>
         {!cut.type && <p className="ml-measure-error">Eski kayıtta sistem türü yok: dikey kanat varsayımı gösteriliyor. Gerçek sistemi kontrol edin.</p>}
