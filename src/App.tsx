@@ -62,7 +62,7 @@ import { formatTabBadge } from "./lib/quote-badge";
 import { generateQuotePdf, printQuoteFallback, shareOrDownloadQuotePdf } from "./lib/quote-pdf";
 import { A4PreviewFit } from "./components/A4PreviewFit";
 import { readQuoteDeliveryDate, stripPackedDeliveryDate, unpackQuoteDeliveryDate, withQuoteDeliveryDate } from "./lib/quote-schedule";
-import { DEFAULT_MEMBER_THEME, normalizeMemberTheme } from "./lib/member-theme";
+import { DEFAULT_MEMBER_THEME, normalizeMemberTheme, applyOpaqueAppearance } from "./lib/member-theme";
 import Landing from "./components/Landing";
 import LegalPage, { LegalLinks } from "./components/LegalPage";
 import CookieBanner from "./components/CookieBanner";
@@ -73,9 +73,6 @@ import { analyticsAllowed, CONSENT_EVENT } from "./lib/consent";
 import { acceptTerms, dismissAnnouncement, memberBootstrap, recordMemberEvent, reportLoginFailed, type MemberAnnouncement } from "./lib/member-api";
 import "./extras.css";
 import "./landing.css";
-import { applyGlassPrefs, readGlassPrefs, writeGlassPrefs, readSystemTransparency, memberGlassKey, normalizeGlassPrefs, GlassPrefs } from "./lib/glass-prefs";
-import { GlassSettingsCard, type WallpaperSettingsProps } from "./components/GlassSettingsCard";
-import { compressWallpaperFile, lightVeilForScrim, probeWallpaperBlob, readWallpaper, resetWallpaper, saveWallpaperImage, saveWallpaperScrim, wallpaperKeyForView, DEFAULT_WALLPAPER_SCRIM } from "./lib/wallpaper";
 import { mergeStoredSettings, isOnboardingDone, headerCompanyName } from "./lib/onboarding";
 import { defaultMarhLabRoute, parseMarhLabRoute, resolveOpeningRoute, serializeMarhLabRoute, type MarhLabRoute } from "./lib/route";
 import { hasRememberedUsername, migrateRememberedLogin, readRememberedUsername, writeRememberedUsername } from "./lib/remember-login";
@@ -2071,85 +2068,9 @@ export default function App() {
     catch { return { displayName: "MARH-LAB Admin", title: "MARH-LAB", subtitle: "CONTROL TOWER", logoUrl: "" }; }
   });
   useEffect(() => { try { localStorage.setItem("marhlab.admin.brand.v1", JSON.stringify(adminBrandSettings)); } catch { showToast("Marka ayarları bu tarayıcıda saklanamadı."); } }, [adminBrandSettings]);
-  // Liquid Glass tercihleri kullanıcı başına: yönetici ve her firma ayrı anahtar.
-  const opaqueAdminGlass = useMemo<GlassPrefs>(() => ({ reduce: "on", density: "orta" }), []);
-  const [memberGlassPrefs, setMemberGlassPrefs] = useState<GlassPrefs>(() => ({ reduce: "auto", density: "orta" }));
-  const [systemTransparency, setSystemTransparency] = useState(() => readSystemTransparency());
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const queries = ["(prefers-reduced-transparency: reduce)", "(prefers-contrast: more)"].map((q) => window.matchMedia(q));
-    const update = () => setSystemTransparency(readSystemTransparency());
-    queries.forEach((m) => m.addEventListener?.("change", update));
-    return () => queries.forEach((m) => m.removeEventListener?.("change", update));
-  }, []);
-  useEffect(() => {
-    if (viewMode === "member" && firmSettings.username) setMemberGlassPrefs(readGlassPrefs(memberGlassKey(firmSettings.username)));
-  }, [viewMode, firmSettings.username]);
-  const activeGlassPrefs = viewMode === "admin" ? opaqueAdminGlass : memberGlassPrefs;
-  useEffect(() => { applyGlassPrefs(activeGlassPrefs, systemTransparency); }, [activeGlassPrefs, systemTransparency, viewMode]);
-  const updateGlassPrefs = (patch: Partial<GlassPrefs>) => {
-    const next = normalizeGlassPrefs({ ...activeGlassPrefs, ...patch });
-    if (viewMode === "member") { setMemberGlassPrefs(next); writeGlassPrefs(memberGlassKey(firmSettings.username), next); }
-  };
-  const wallpaperKey = viewMode === "member" ? wallpaperKeyForView(viewMode, firmSettings.username || "") : null;
-  const wallpaperUrlRef = useRef<string | null>(null);
-  const [wallpaperView, setWallpaperView] = useState<{ active: boolean; url: string | null; scrim: number; busy: boolean }>({ active: false, url: null, scrim: DEFAULT_WALLPAPER_SCRIM, busy: false });
-  const showWallpaper = (image: Blob | null, scrim: number) => {
-    if (wallpaperUrlRef.current) URL.revokeObjectURL(wallpaperUrlRef.current);
-    const url = image ? URL.createObjectURL(image) : null;
-    wallpaperUrlRef.current = url;
-    setWallpaperView({ active: Boolean(image), url, scrim, busy: false });
-  };
-  useEffect(() => {
-    let cancelled = false;
-    if (!wallpaperKey) {
-      showWallpaper(null, DEFAULT_WALLPAPER_SCRIM);
-      return () => { cancelled = true; };
-    }
-    void readWallpaper(wallpaperKey).then(async (record) => {
-      const usable = record.image ? await probeWallpaperBlob(record.image) : false;
-      if (!cancelled) showWallpaper(usable ? record.image : null, record.scrim);
-    }).catch(() => { if (!cancelled) showWallpaper(null, DEFAULT_WALLPAPER_SCRIM); });
-    return () => { cancelled = true; };
-    // showWallpaper is stable enough for a key change; the url ref is revoked on the next apply.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wallpaperKey]);
-  useEffect(() => () => { if (wallpaperUrlRef.current) URL.revokeObjectURL(wallpaperUrlRef.current); }, []);
-  useEffect(() => {
-    const root = document.documentElement;
-    root.setAttribute("data-lg-wallpaper", viewMode === "member" && wallpaperView.active ? "custom" : viewMode === "member" ? "atelier" : "aurora");
-    root.style.setProperty("--lg-wallpaper-scrim", String(wallpaperView.scrim));
-    root.style.setProperty("--lg-wallpaper-veil", String(lightVeilForScrim(wallpaperView.scrim)));
-  }, [wallpaperView.active, wallpaperView.scrim, viewMode]);
-  const wallpaperSettings: WallpaperSettingsProps = {
-    active: wallpaperView.active,
-    previewUrl: wallpaperView.url,
-    scrim: wallpaperView.scrim,
-    busy: wallpaperView.busy,
-    onFile: (file) => {
-      if (!wallpaperKey) return;
-      if (file.type && !file.type.startsWith("image/")) { showToast("Yalnızca görsel dosyası yüklenebilir."); return; }
-      if (file.size > 25 * 1024 * 1024) { showToast("Görsel çok büyük. 25 MB altı bir fotoğraf seçin."); return; }
-      setWallpaperView((current) => ({ ...current, busy: true }));
-      void compressWallpaperFile(file).then(async (compressed) => {
-        const saved = await saveWallpaperImage(wallpaperKey, compressed.blob, compressed.mime);
-        showWallpaper(saved.snapshot.image, saved.snapshot.scrim);
-        if (!saved.persistent) showToast("Arka plan bu oturumda uygulandı. Tarayıcı depolaması kapalı olduğu için yenilemede Aurora'ya döner.");
-      }).catch(() => {
-        setWallpaperView((current) => ({ ...current, busy: false }));
-        showToast("Görsel işlenemedi. Başka bir fotoğraf deneyin.");
-      });
-    },
-    onReset: () => {
-      if (!wallpaperKey) return;
-      void resetWallpaper(wallpaperKey).then((record) => showWallpaper(record.image, record.scrim)).catch(() => showWallpaper(null, DEFAULT_WALLPAPER_SCRIM));
-    },
-    onScrim: (scrim) => {
-      if (!wallpaperKey) return;
-      setWallpaperView((current) => ({ ...current, scrim }));
-      void saveWallpaperScrim(wallpaperKey, scrim);
-    },
-  };
+  // Admin and member surfaces are always opaque. Old device-local wallpaper
+  // and glass preferences are deliberately ignored, not deleted.
+  useEffect(() => { applyOpaqueAppearance(); }, []);
 
   const [adminUiSettings, setAdminUiSettings] = useState<AdminUiSettings>(() => {
     try { const stored = JSON.parse(localStorage.getItem("marhlab.admin.ui.v1") || "{}"); return { radius: "rounded", density: "comfortable", contrast: "standard", ...stored, mode: stored.mode === "light" ? "light" : "dark" }; }
@@ -3518,10 +3439,10 @@ export default function App() {
   };
   const formatMoney = (value) => `₺${Number(value || 0).toLocaleString("tr-TR")}`;
 
-  // Liquid glass theme layer: a signed-in firm sees its own accent; landing/admin use the product brand.
+  // Theme layer: a signed-in firm sees its own accent; landing/admin use the product brand.
   const uiTheme = viewMode === "member" ? normalizeMemberTheme(firmSettings.memberTheme) : viewMode === "admin" ? (adminUiSettings.mode === "light" ? "light" : "dark") : landingTheme;
   const activeAccent = viewMode === "member" ? resolveFirmAccent(firmSettings) : PRODUCT_BRAND.accent;
-  // iPhone Safari tints its toolbar with theme-color; keep it in step with the glass theme.
+  // iPhone Safari tints its toolbar with theme-color; keep it in step with the selected theme.
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", uiTheme === "light" ? "#f7f8fa" : "#09090b");
@@ -3529,8 +3450,6 @@ export default function App() {
 
   return (
     <div data-lg-view={viewMode} data-design-accent={activeAccent.toLowerCase() === PRODUCT_BRAND.accent.toLowerCase() ? "default" : "custom"} className={`lg-root ${uiTheme === "light" ? "lg-light" : "lg-dark"} app-ui-shell app-ui-mode-${adminUiSettings.mode} app-ui-density-${adminUiSettings.density} app-ui-contrast-${adminUiSettings.contrast} min-h-screen text-slate-100 font-sans selection:bg-amber-500/30 selection:text-amber-200 flex flex-col`} style={{ "--app-radius": adminUiSettings.radius === "compact" ? "10px" : adminUiSettings.radius === "soft" ? "22px" : "15px", ...brandCssVars(activeAccent) } as React.CSSProperties}>
-      <div className="lg-wallpaper" aria-hidden="true" style={viewMode === "member" && wallpaperView.active && wallpaperView.url ? { backgroundImage: `url("${wallpaperView.url}")` } : undefined} />
-      <div className="lg-wallpaper-scrim" aria-hidden="true" />
       {runtimeNotice && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-amber-500/60 bg-amber-950/80 p-4 text-amber-100 shadow-xl" role="alert" aria-live="assertive"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="font-bold">Bir sorun oluştu</div><p className="mt-1 text-sm">{friendlyErrorMessage(runtimeNotice)}</p><details className="mt-2 text-xs text-amber-200/80"><summary className="cursor-pointer select-none">Ayrıntı</summary><p className="mt-1 whitespace-pre-wrap break-words font-mono">{runtimeNotice}</p></details></div><button type="button" className="rounded-lg px-2 py-1 text-amber-100 hover:bg-amber-900" aria-label="Uyarıyı kapat" onClick={() => setRuntimeNotice("")}>Kapat</button></div></div>}
       {newBuildReady && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-sky-500/50 bg-sky-950/80 p-3 text-sky-100 shadow-xl" role="status"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs">Uygulamanın yeni sürümü yayında. Kayıtlarınız korunur; sekmeye geri döndüğünüzde sayfa otomatik yenilenir.</p><button type="button" onClick={() => reloadForBuild(pendingBuildRef.current)} className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Şimdi yenile</button></div></div>}
       {(viewMode === "member" || viewMode === "admin") && (queueStatus.failed > 0 || queueStatus.failing > 0) && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-rose-500/50 bg-rose-950/80 p-4 text-rose-100 shadow-xl" role="alert"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><div className="font-bold">{queueStatus.failed + queueStatus.failing} değişiklik kaydedilemedi</div><p className="mt-1 text-xs text-rose-200/90">Kayıtlarınız bu cihazda güvende. Bağlantı gelince otomatik yeniden denenir; isterseniz şimdi tekrar deneyin.</p>{queueStatus.lastError && <details className="mt-1 text-xs text-rose-200/70"><summary className="cursor-pointer select-none">Ayrıntı</summary><p className="mt-1 break-words font-mono">{queueStatus.lastError}</p></details>}</div><button type="button" disabled={queueRetrying} onClick={async () => { setQueueRetrying(true); try { const ok = await retryFailedCloudJobs(); showToast(ok ? "Bekleyen değişiklikler buluta kaydedildi." : "Bazı değişiklikler hâlâ kaydedilemedi; daha sonra yeniden denenecek."); } finally { setQueueRetrying(false); } }} className="rounded-lg bg-rose-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">{queueRetrying ? "Deneniyor…" : "Tekrar dene"}</button></div></div>}
@@ -4980,9 +4899,8 @@ export default function App() {
                 <h1 className="ml-page-title">Ayarlar</h1>
                 <nav className="ml-steps ml-settings-nav" aria-label="Firma ayarları">{[["profile","Firma profili"],["appearance","Görünüm"],["workshop","Atölye"],["pricing","Fiyatlandırma"],["documents","Belgeler"],["data","Veri ve yedek"],["security","Güvenlik"]].map(([id,label]) => <button key={id} type="button" aria-current={memberSettingsSection === id ? "page" : undefined} onClick={() => setMemberSettingsSection(id)}>{label}</button>)}</nav>
                 <section className="ml-settings-panel" hidden={memberSettingsSection !== "appearance"} aria-label="Görünüm">
-                <GlassSettingsCard prefs={memberGlassPrefs} system={systemTransparency} onChange={updateGlassPrefs} wallpaper={wallpaperSettings} />
                 <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div><h2 className="text-sm font-bold text-white">Üye Paneli Teması &amp; Marka Rengi</h2><p className="text-xs text-slate-400 mt-1">Panel görünümünüz ve firma vurgu renginiz bu cihazdaki firma ayarlarıyla birlikte kaydedilir.</p></div>
+                  <div><h2 className="text-sm font-bold text-white">Tema ve marka rengi</h2><p className="text-xs text-slate-400 mt-1">Açık veya koyu temayı ve firmanızın vurgu rengini seçin.</p></div>
                   <div className="flex flex-wrap gap-2" role="group" aria-label="Üye paneli görünümü">
                     {[{ id: "dark", label: "Koyu Mod" }, { id: "light", label: "Açık Mod" }].map((theme) => <button key={theme.id} type="button" aria-pressed={normalizeMemberTheme(firmSettings.memberTheme) === theme.id} onClick={() => setFirmSettings((prev) => ({ ...prev, memberTheme: theme.id }))} className={`rounded-xl px-4 py-2 text-xs font-bold border transition ${normalizeMemberTheme(firmSettings.memberTheme) === theme.id ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}>{theme.label}</button>)}
                     <div className="w-full flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Panel vurgu rengi">

@@ -8,3 +8,12 @@ export const DEFAULT_MEMBER_THEME: MemberTheme = "light";
 export function normalizeMemberTheme(value: unknown): MemberTheme {
   return value === "dark" ? "dark" : DEFAULT_MEMBER_THEME;
 }
+
+/** Shared fixed opaque appearance. Legacy values cannot re-enable glass or wallpaper. */
+export function applyOpaqueAppearance(root: HTMLElement | null = typeof document !== "undefined" ? document.documentElement : null) {
+  if (!root) return;
+  root.setAttribute("data-lg-transparency", "reduced");
+  for (const attr of ["data-lg-density", "data-lg-reduce-source", "data-lg-wallpaper"]) root.removeAttribute(attr);
+  root.style.removeProperty("--lg-wallpaper-scrim");
+  root.style.removeProperty("--lg-wallpaper-veil");
+}

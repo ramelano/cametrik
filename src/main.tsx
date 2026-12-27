@@ -10,7 +10,6 @@ import "./liquid-glass-surface.css";
 import "./member-admin-parity.css";
 import "./filled-button-text.css";
 import "./glass/glass.css";
-import "./member-wallpaper.css";
 import "./member-home.css";
 import "./stats/stats.css";
 import "./calendar/calendar.css";

@@ -49,14 +49,6 @@ body:has(.lg-root.app-ui-shell){background:#09090b}
 body:has(.lg-root.app-ui-shell.lg-light){background:#f7f8fa}
 html .lg-root.app-ui-shell::before {background:var(--ds-bg)!important}
 html .lg-root.app-ui-shell::after {display:none!important;animation:none!important}
-html:not([data-lg-wallpaper="custom"]) .lg-root[data-lg-view="member"] .lg-wallpaper {background:var(--ds-bg)!important}
-html:not([data-lg-wallpaper="custom"]) .lg-root[data-lg-view="member"] .lg-wallpaper-scrim {display:none}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.94)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.94)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="az"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.97)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="az"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.97)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="yogun"] .lg-root[data-lg-view="member"]{--ds-header:rgba(18,18,22,.90)}
-html[data-lg-wallpaper="custom"][data-lg-transparency="full"][data-lg-density="yogun"] .lg-root[data-lg-view="member"].lg-light{--ds-header:rgba(255,255,255,.90)}
 /* Named surfaces, not printable sheets or document contents. */
 html .lg-root.app-ui-shell :is(.lg-glass,.lg-sheet,.member-mobile-dock-panel,.kpi-card,.panel-box,.member-box,.admin-card,.admin-form,.admin-table-wrap,.profile-settings-card,.profile-settings-intro,.profile-session-card,.admin-sidebar,.admin-topbar,.firm-summary-modal,.admin-confirm,.fx-card,.fx-panel,.fx-locked,.ws-card,.ws-kpi,.wc-card,.cf-panel,.cf-draft-card):not(.a4-sheet *, .bg-white *, .print-modal-shell *, .fx-sheet, .fx-sheet *) {
   background:var(--ds-surface)!important;color:var(--ds-text);
