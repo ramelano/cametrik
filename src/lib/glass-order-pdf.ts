@@ -358,7 +358,12 @@ function drawSummary(ctx:CanvasRenderingContext2D,order:GlassOrder,y:number,p:Pa
   text(ctx,"SİPARİŞ TOPLAMI",MARGIN+22,y+43,25,p.muted,750);
   text(ctx,`${order.lines.length} ölçü satırı`,MARGIN+22,y+84,31,p.text,650);
   text(ctx,`${summary.totalQty} ADET`,MARGIN+CONTENT_WIDTH*.58,y+77,40,p.accent,800,"center");
-  text(ctx,`${formatGlassM2(summary.totalM2)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+77,40,p.accent,800,"right");
+  const technical=rawGlassAreaM2(order.lines||[]);
+  const technicalRounded=Math.round(technical*100)/100;
+  const different=Math.abs(technicalRounded-summary.totalM2)>0.000001;
+  text(ctx,"TEKNİK TOPLAM",A4_CANVAS_WIDTH-MARGIN-24,y+31,23,p.muted,750,"right");
+  text(ctx,`${formatGlassM2(technicalRounded)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+72,40,p.accent,800,"right");
+  if(different)text(ctx,`Satır yuvarlamalı hesap: ${formatGlassM2(summary.totalM2)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+99,23,p.muted,650,"right",CONTENT_WIDTH*.42);
   return y+125;
 }
 function drawNotes(ctx:CanvasRenderingContext2D,notes:string[],y:number,p:Palette){
