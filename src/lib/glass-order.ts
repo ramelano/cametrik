@@ -620,7 +620,8 @@ function glassLineReviewFingerprint(order: Pick<GlassOrder, "id" | "quoteId">, l
 
 export const UNVERIFIED_GLASS_WARNING = "TAHMİNİ / DOĞRULANMAMIŞ ÖLÇÜLER · KESİM YAPMAYIN";
 
-/** The user must enter actual values independently (no estimate fields are prefilled).
+/** The user must independently confirm actual values against a technical source.
+ * An optional UI prefill is an unverified draft, never an approval.
  * Evidence is the user's named document/measurement source, not manufacturer certification. */
 export function reviewGlassLine(order: GlassOrder, line: GlassOrderLine, actual: {
   widthMm: number; heightMm: number; quantity: number; evidence: string;
