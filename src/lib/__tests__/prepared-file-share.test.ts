@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sharePreparedFile, canSharePreparedFile, deliverPreparedFile } from "../prepared-file-share";
+import { sharePreparedFile, canSharePreparedFile, deliverPreparedFile, deliverPreparedFileToWhatsApp, WHATSAPP_RECIPIENT_URL } from "../prepared-file-share";
 import { glassPdfWhatsAppUrl } from "../glass-order";
 const file = new File(["PDF"], "cam.pdf", {type:"application/pdf"});
 describe("prepared PDF native sharing", () => {
@@ -65,4 +65,17 @@ describe("prepared PDF desktop/native fallback",()=>{
     expect(withSupplier.searchParams.get("text")).not.toMatch(/\d|₺|m²|fiyat/i);
     expect([...withSupplier.searchParams.keys()]).toEqual(["text"]);
   });
+});
+
+
+describe("shared WhatsApp payment and form flow",()=>{
+  it("desktop downloads and opens recipient choice in the same direct gesture",async()=>{
+    const download=vi.fn(), picker=vi.fn(()=>true);const pending=deliverPreparedFileToWhatsApp({},file,"Özel belge",download,picker);
+    expect(download).toHaveBeenCalledWith(file);expect(picker).toHaveBeenCalledOnce();expect(await pending).toEqual({status:"whatsapp-opened",native:"unsupported"});
+    const address=new URL(WHATSAPP_RECIPIENT_URL);expect(address.origin).toBe("https://wa.me");expect(address.pathname).toBe("/");expect(address.searchParams.get("text")).not.toMatch(/Özel belge|cam.pdf|[0-9₺]/);
+  });
+  it("native share attaches real file; rejection or cancellation never opens another app",async()=>{
+    for(const result of ["AbortError","NotAllowedError",null]){const download=vi.fn(),picker=vi.fn(()=>true),share=vi.fn(result?()=>Promise.reject({name:result}):()=>Promise.resolve());const pending=deliverPreparedFileToWhatsApp({canShare:()=>true,share},file,"PDF",download,picker);expect(share).toHaveBeenCalledWith({files:[file],title:"PDF"});expect((await pending).status).toBe(result==="AbortError"?"cancelled":result?"native-failed":"shared");expect(download).not.toHaveBeenCalled();expect(picker).not.toHaveBeenCalled();}
+  });
+  it("reports a blocked popup and failed download honestly",async()=>{const picker=vi.fn(()=>false);expect((await deliverPreparedFileToWhatsApp({},file,"PDF",vi.fn(),picker)).status).toBe("whatsapp-popup-blocked");expect((await deliverPreparedFileToWhatsApp({},file,"PDF",()=>{throw Error("disk")},picker)).status).toBe("download-required");expect(picker).toHaveBeenCalledOnce();});
 });

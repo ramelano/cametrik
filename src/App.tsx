@@ -1,3 +1,4 @@
+import BugReportDialog from "./components/BugReportDialog";
 import { noticeTone, type NoticeTone } from "./lib/notifications";
 import { clearIdleActivity, idleStorage, memberIdleIdentity, startIdleActivity, type IdleRole } from "./lib/idle-session";
 import { useIdleSession, type IdleEndReason } from "./lib/use-idle-session";
@@ -61,7 +62,7 @@ import { reloadForBuild, startVersionWatch } from "./lib/version-check";
 import { relativeDayLabel, summarizeHome } from "./lib/home-summary";
 import { HOME_KPIS } from "./lib/member-home";
 import { OutputModeToggle } from "./components/OutputModeToggle";
-import { formatCustomerQuoteWhatsApp, projectSiteQuote, siteIdentity, siteWhatsAppHref, customerWhatsAppHref, type OutputMode } from "./lib/site-output";
+import { projectSiteQuote, siteIdentity, type OutputMode } from "./lib/site-output";
 import { formatPhoneDisplay, persistPhone, telHref, whatsappHref as buildWhatsAppHref } from "./lib/phone";
 import { fitFacadeDimensions } from "./lib/document-layout";
 import { planQuoteDocument, normalizeQuoteTerms, quoteFlowOverflow, assertQuoteDocumentFits } from "./lib/quote-pages";
@@ -75,8 +76,9 @@ import { downloadPdfFile } from "./lib/glass-order-pdf";
 import { WorkOverview } from "./components/WorkOverview";
 import "./customer-first.css";
 import { formatTabBadge } from "./lib/quote-badge";
-import { generateQuotePdf, printQuoteFallback, shareOrDownloadQuotePdf } from "./lib/quote-pdf";
-import { canSharePreparedFile } from "./lib/prepared-file-share";
+import { generateQuotePdf, printQuoteFallback } from "./lib/quote-pdf";
+import { WHATSAPP_RECIPIENT_URL } from "./lib/prepared-file-share";
+import { PreparedPdfActions } from "./components/PreparedPdfActions";
 import { A4PreviewFit } from "./components/A4PreviewFit";
 import { readQuoteDeliveryDate, stripPackedDeliveryDate, unpackQuoteDeliveryDate, withQuoteDeliveryDate } from "./lib/quote-schedule";
 import { DEFAULT_MEMBER_THEME, normalizeMemberTheme, applyOpaqueAppearance } from "./lib/member-theme";
@@ -179,6 +181,8 @@ import {
   ArrowLeft,
   BarChart3,
   CalendarDays,
+  Bug,
+  Sun, Moon,
 } from "lucide-react";
 
 const APP_HISTORY_KEY = "__marhlab_app_route";
@@ -1948,6 +1952,8 @@ export default function App() {
   }, [viewMode, showcasePlaying, showcaseDirection]);
 
   const [memberTab, setMemberTab] = useState("studio");
+  const [bugReportScreen, setBugReportScreen] = useState<string | null>(null);
+  useEffect(() => { if (viewMode !== "member") setBugReportScreen(null); }, [viewMode]);
   const [mobileMemberMenuOpen, setMobileMemberMenuOpen] = useState(false);
   const memberDesktopNav = useDesktopNavigation("member");
   const memberRailRef = useRef<HTMLElement>(null);
@@ -2044,8 +2050,6 @@ export default function App() {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [pdfStatus, setPdfStatus] = useState("");
   const [preparedPdf, setPreparedPdf] = useState<File | null>(null);
-  const [quoteShareFailed,setQuoteShareFailed]=useState<File|null>(null);
-  const quoteNativeShareAvailable=Boolean(preparedPdf && quoteShareFailed!==preparedPdf && canSharePreparedFile(typeof navigator==="undefined"?null:navigator,preparedPdf));
   const pdfGenerationRef = useRef(0);
   useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate, firmSettings.brandColor]);
   const [editingCustomerId, setEditingCustomerId] = useState("");
@@ -2650,12 +2654,13 @@ export default function App() {
     showToast(normalized.verification?"Profil doğrulaması kaydedildi.":"Profil taslağı kaydedildi.");
     return true;
   };
-  const outputManufacturingForm = async (mode: "pdf" | "print") => {
+  const outputManufacturingForm = async (mode: "prepare" | "pdf" | "print") => {
     if (!liveCuttingQuote || manufacturingBusy || !liveCuttingQuote.items?.length || !hasFeature("cut_list")) return;
     const quote = {...liveCuttingQuote, deliveryDate: readQuoteDeliveryDate(liveCuttingQuote)};
     const linkedGlassOrder=findLiveGlassOrderForQuote(glassOrders,quote.id);
     const cacheKey=manufacturingInputKey(quote,linkedGlassOrder);
-    if(mode==="pdf" && preparedManufacturingPdf?.key===cacheKey) {
+    if(mode!=="print" && preparedManufacturingPdf?.key===cacheKey) {
+      if(mode==="prepare")return;
       try {downloadPdfFile(preparedManufacturingPdf.file);showToast("İmalat PDF indirme başlatıldı.");}
       catch {showToast("İndirme başlatılamadı. PDF hazır; tekrar deneyin.");}
       return;
@@ -2674,8 +2679,9 @@ export default function App() {
         const file=await generateManufacturingPdf(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder,manufacturingFirm);
         if(manufacturingContextRef.current!==cacheKey){showToast("Proje veya cam ölçüleri değişti; belgeyi yeniden hazırlayın.");return;}
         setPreparedManufacturingPdf({key:cacheKey,file});
-        try {downloadPdfFile(file);showToast("İmalat PDF indirme başlatıldı. Tarayıcınız engellerse İmalat PDF indir’e tekrar dokunun.");}
-        catch {showToast("İmalat PDF hazır. İndirmek için İmalat PDF indir’e tekrar dokunun.");}
+        if(mode==="pdf")try {downloadPdfFile(file);showToast("İmalat PDF indirme başlatıldı.");}
+        catch {showToast("İmalat PDF hazır. İndirmek için PDF İndir’e tekrar dokunun.");}
+        else showToast("İmalat PDF hazır. WhatsApp veya indirme seçeneğini kullanın.");
       }
     } catch (error) { if (target && !target.closed) target.close(); showToast("İmalat formu hazırlanamadı. Ölçüleri kontrol edip tekrar deneyin."); }
     finally { setManufacturingBusy(false); }
@@ -3298,9 +3304,6 @@ export default function App() {
     openPdfPreview(previewObj);
   };
 
-  const whatsappHref = (q) => pdfOutputMode === "site"
-    ? siteWhatsAppHref({ ...q, deliveryDate: readQuoteDeliveryDate(q) }, firmSettings.companyName || "", SITE_OUTPUT_CATALOG)
-    : customerWhatsAppHref(q.customerPhone, formatCustomerQuoteWhatsApp(q, firmSettings.companyName, quoteTotal(q), Boolean(q.vatIncluded), calcQuoteTotalsPure(q.items || []).totalArea));
   const exportQuotePdfNow = async () => {
     if (pdfBusy) return;
     setPdfBusy(true);
@@ -3311,14 +3314,11 @@ export default function App() {
         const generation = pdfGenerationRef.current;
         const result = await generateQuotePdf(pdfDisplayQuote?.orderCode, document, pdfOutputMode);
         if (generation !== pdfGenerationRef.current) { setPdfStatus("PDF ayarları değişti; yeniden hazırlayın."); return; }
-        setPreparedPdf(result.file);setQuoteShareFailed(null);
-        setPdfStatus(canSharePreparedFile(navigator,result.file)?"PDF hazır. Paylaş veya indir düğmesini seçin.":"PDF hazır. PDF indir’i seçin; dosyayı WhatsApp’ta belge olarak ekleyin.");
+        setPreparedPdf(result.file);
+        setPdfStatus("PDF hazır. WhatsApp paylaşımını veya ayrı indirme seçeneğini kullanın.");
         return;
       }
-      const delivery = await shareOrDownloadQuotePdf(preparedPdf,!quoteNativeShareAvailable);
-      if(delivery.native==="failed") setQuoteShareFailed(preparedPdf);
-      if (delivery.status === "cancelled") { setPdfStatus("Paylaşım tamamlanmadı. PDF hâlâ hazır; tekrar paylaşın veya indirin."); return; }
-      setPdfStatus(delivery.status==="shared"?"PDF paylaşım ekranı tamamlandı.":delivery.status==="download-started"?"PDF indirme başlatıldı. İndirilenler’den dosyayı bulup WhatsApp’ta belge olarak ekleyebilirsiniz.":"İndirme başlatılamadı. PDF hâlâ hazır; PDF indir düğmesini tekrar kullanın.");
+
     } catch (error) {
       setPdfStatus(quoteFlowOverflow(document).length
         ? "A4 içeriği sığmıyor; PDF hazırlanmadı. Uzun alanları kısaltın veya ayrı teklif hazırlayın."
@@ -4003,7 +4003,7 @@ export default function App() {
 
 
 
-                <div className="member-desktop-actions flex flex-wrap items-center justify-end gap-2">
+                <div className="member-desktop-actions ml-auto flex flex-wrap items-center justify-end gap-2">
 
 
                   <button
@@ -4033,6 +4033,9 @@ export default function App() {
                     <Settings className="w-4 h-4" /> Hesap
                   </button>
                 </div>
+                <button type="button" className="design-icon-btn shrink-0" aria-label={uiTheme === "dark" ? "Açık temaya geç" : "Koyu temaya geç"} title={uiTheme === "dark" ? "Açık temaya geç" : "Koyu temaya geç"} onClick={() => setFirmSettings(prev => ({ ...prev, memberTheme: normalizeMemberTheme(prev.memberTheme) === "dark" ? "light" : "dark" }))}>
+                  {uiTheme === "dark" ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}
+                </button>
                 <button type="button" className="member-mobile-sync-trigger" onClick={syncLocalDataToCloud} disabled={syncBusy} title={syncMessage || "Bulutla senkronize et"} aria-label={syncBusy || syncState === "syncing" ? "Eşitleniyor…" : syncState === "synced" ? "Eşitlendi · Senkronize et" : "Eşitle"}>
                   <DatabaseBackup className="w-4 h-4" />
                   <span className="lg-sync-label">{syncBusy || syncState === "syncing" ? "Eşitleniyor…" : syncState === "synced" ? "Eşitlendi" : "Eşitle"}</span>
@@ -4098,6 +4101,9 @@ export default function App() {
                     </button>
                   </React.Fragment>
                 ))}
+                {!adminSupportFirm && <button type="button" className="member-mobile-dock-item" title={memberDesktopNav.collapsed ? undefined : "Hata Bildir"} data-rail-tooltip="Hata Bildir" aria-label="Hata Bildir" onClick={() => { if (mobileMemberMenuOpen) closeOverlay(); setBugReportScreen(memberTab); }}>
+                  <Bug className="w-4 h-4" aria-hidden="true" /><span className="member-nav-label">Hata Bildir</span>
+                </button>}
                 <button type="button" className="member-mobile-dock-back" onClick={() => navigateFromMobileDock("home")}>
                   <ArrowLeft className="w-4 h-4" />
                   <span>Geri</span>
@@ -4116,6 +4122,7 @@ export default function App() {
             </div>
             {mobileMemberMenuOpen && <button type="button" className="member-mobile-dock-scrim" aria-label="Menüyü kapat" onClick={closeOverlay} />}
 
+            {bugReportScreen && !adminSupportFirm && <BugReportDialog screen={bugReportScreen} onClose={()=>setBugReportScreen(null)} onSuccess={()=>{setBugReportScreen(null);showToast("Hata bildirimi yöneticiye gönderildi.","success");}} />}
             <main id="member-content" tabIndex={-1}>
             {memberTab === "home" && (
               <section className="member-home" aria-label="Çalışma alanı ana ekranı">
@@ -5208,19 +5215,7 @@ export default function App() {
             {memberTab === "settings" && (
               <div className="max-w-5xl mx-auto px-3 sm:px-6 py-6 space-y-5">
                 <h1 className="ml-page-title">Ayarlar</h1>
-                <nav className="ml-steps ml-settings-nav" aria-label="Firma ayarları">{[["profile","Firma profili"],["appearance","Görünüm"],["workshop","Atölye"],["pricing","Fiyatlandırma"],["documents","Belgeler"],["data","Veri ve yedek"],["security","Güvenlik"]].map(([id,label]) => <button key={id} type="button" aria-current={memberSettingsSection === id ? "page" : undefined} onClick={() => setMemberSettingsSection(id)}>{label}</button>)}</nav>
-                <section className="ml-settings-panel" hidden={memberSettingsSection !== "appearance"} aria-label="Görünüm">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-                  <div><h2 className="text-sm font-bold text-white">Tema ve marka rengi</h2><p className="text-xs text-slate-400 mt-1">Açık veya koyu temayı ve firmanızın vurgu rengini seçin.</p></div>
-                  <div className="flex flex-wrap gap-2" role="group" aria-label="Üye paneli görünümü">
-                    {[{ id: "dark", label: "Koyu Mod" }, { id: "light", label: "Açık Mod" }].map((theme) => <button key={theme.id} type="button" aria-pressed={normalizeMemberTheme(firmSettings.memberTheme) === theme.id} onClick={() => setFirmSettings((prev) => ({ ...prev, memberTheme: theme.id }))} className={`rounded-xl px-4 py-2 text-xs font-bold border transition ${normalizeMemberTheme(firmSettings.memberTheme) === theme.id ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}>{theme.label}</button>)}
-                    <div className="w-full flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Panel vurgu rengi">
-                      {Object.entries(ACCENT_PRESETS).map(([id, accent]) => { const active = !firmSettings.brandColor && (firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID) === id; return <button key={id} type="button" aria-pressed={active} onClick={() => setFirmSettings((prev) => ({ ...prev, memberAccentTheme: id, brandColor: "" }))} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold border transition ${active ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}><span aria-hidden="true" className="lg-swatch" style={{ background: accent.color }} />{accent.label}</button>; })}
-                      <label className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${firmSettings.brandColor ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}><input type="color" className="lg-color-input" aria-label="Özel marka rengi seç" value={firmSettings.brandColor || resolveFirmAccent(firmSettings)} onChange={(e) => setFirmSettings((prev) => ({ ...prev, brandColor: normalizeHexColor(e.target.value) || "" }))} />Özel marka rengi</label>
-                    </div>
-                  </div>
-                </div>
-                </section>
+                <nav className="ml-steps ml-settings-nav" aria-label="Firma ayarları">{[["profile","Firma profili"],["workshop","Atölye"],["pricing","Fiyatlandırma"],["documents","Belgeler"],["data","Veri ve yedek"],["security","Güvenlik"]].map(([id,label]) => <button key={id} type="button" aria-current={memberSettingsSection === id ? "page" : undefined} onClick={() => setMemberSettingsSection(id)}>{label}</button>)}</nav>
                 <section className="ml-settings-panel" hidden={memberSettingsSection !== "workshop"} aria-label="Atölye">
                 <WorkshopSettingsCard settings={workshopSettings} onChange={(patch) => {
                   setWorkshopSettings((prev) => {
@@ -5253,6 +5248,13 @@ export default function App() {
                   </div>
                 </div>
 
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                  <div><h2 className="text-sm font-bold text-white">Marka rengi</h2><p className="text-xs text-slate-400 mt-1">Firmanızın panel vurgu rengini seçin.</p></div>
+                    <div className="w-full flex flex-wrap gap-1.5 pt-1" role="group" aria-label="Panel vurgu rengi">
+                      {Object.entries(ACCENT_PRESETS).map(([id, accent]) => { const active = !firmSettings.brandColor && (firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID) === id; return <button key={id} type="button" aria-pressed={active} onClick={() => setFirmSettings((prev) => ({ ...prev, memberAccentTheme: id, brandColor: "" }))} className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold border transition ${active ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}><span aria-hidden="true" className="lg-swatch" style={{ background: accent.color }} />{accent.label}</button>; })}
+                      <label className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${firmSettings.brandColor ? "bg-violet-500 text-slate-950 border-violet-400" : "bg-slate-950 text-slate-300 border-slate-700 hover:bg-slate-800"}`}><input type="color" className="lg-color-input" aria-label="Özel marka rengi seç" value={firmSettings.brandColor || resolveFirmAccent(firmSettings)} onChange={(e) => setFirmSettings((prev) => ({ ...prev, brandColor: normalizeHexColor(e.target.value) || "" }))} />Özel marka rengi</label>
+                    </div>
+                </div>
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                     <div className="text-xs font-bold text-amber-400 uppercase">
                       Firma Bilgileri
@@ -5672,7 +5674,7 @@ export default function App() {
         </div>
       )}
 
-      {liveCuttingQuote && hasFeature("cut_list") && <ManualManufacturingPanel key={liveCuttingQuote.id} quote={liveCuttingQuote} workshop={workshopSettings} busy={manufacturingBusy} readOnly={Boolean(adminSupportFirm)} onClose={closeOverlay} onSave={saveManualManufacturing} onExport={outputManufacturingForm} />}
+      {liveCuttingQuote && hasFeature("cut_list") && <ManualManufacturingPanel key={liveCuttingQuote.id} quote={liveCuttingQuote} workshop={workshopSettings} busy={manufacturingBusy} readOnly={Boolean(adminSupportFirm)} onClose={closeOverlay} onSave={saveManualManufacturing} onExport={outputManufacturingForm} preparedFile={preparedManufacturingPdf?.key===manufacturingContextRef.current?preparedManufacturingPdf.file:null} />}
 
 
       {/* ==================================================================== */}
@@ -6051,8 +6053,8 @@ export default function App() {
           </div>
 
           <div className="print-modal-actions no-print">
-            <a href={whatsappHref(pdfQuote)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold"><MessageCircle className="w-4 h-4" /> {pdfIsSite ? "WhatsApp’ta alıcı seç" : "WhatsApp Özeti Aç"}</a>
-            <button
+            <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold"><MessageCircle className="w-4 h-4" /> WhatsApp’ta alıcı seç</a>
+            {!preparedPdf && <button
               type="button"
               onClick={() => void exportQuotePdfNow()}
               disabled={pdfBusy || !!pdfOverflowPages.length}
@@ -6060,9 +6062,9 @@ export default function App() {
               className="print-pdf-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold shadow-lg transition"
             >
               <Printer className="w-4 h-4" />
-              {pdfBusy ? "PDF hazırlanıyor…" : preparedPdf ? quoteNativeShareAvailable ? "Hazır PDF’yi paylaş" : "PDF indir" : `PDF hazırla (${pdfPages.length} Sayfa)`}
-            </button>
-            {preparedPdf && quoteNativeShareAvailable && !pdfOverflowPages.length && <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={() => { try { assertQuoteDocumentFits(document); downloadPdfFile(preparedPdf); setPdfStatus("PDF indirme başlatıldı. Dosyayı İndirilenler’den ekleyin."); } catch { setPdfStatus("PDF indirilemedi. İçeriği ve tarayıcı izinlerini kontrol edip tekrar deneyin."); } }}><Download className="inline w-4 h-4 mr-1" /> PDF İndir</button>}
+              {pdfBusy ? "PDF hazırlanıyor…" : `PDF hazırla (${pdfPages.length} Sayfa)`}
+            </button>}
+            {preparedPdf && <PreparedPdfActions key={preparedPdf.name+pdfGenerationRef.current} file={preparedPdf} disabled={pdfBusy||!!pdfOverflowPages.length} primaryClass="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold" secondaryClass="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onStatus={setPdfStatus}/>}
             <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
             <button
               type="button"

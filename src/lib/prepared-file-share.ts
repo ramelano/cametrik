@@ -55,3 +55,39 @@ export async function deliverPreparedFile(
   if (native === "shared" || native === "cancelled") return {status:native,native};
   return fallback(native);
 }
+
+/** A recipient-neutral message only. Never put a customer name, quote number,
+ * cost, phone number, signed URL or PDF payload in the WhatsApp address. */
+export const WHATSAPP_RECIPIENT_URL = "https://wa.me/?text=" + encodeURIComponent("Merhaba, PDF belgesini iletiyorum.");
+export type WhatsAppDeliveryResult = {status:"shared"|"cancelled"|"native-failed"|"whatsapp-opened"|"whatsapp-popup-blocked"|"download-required";native:PreparedShareResult|"skipped"};
+export function openWhatsAppRecipientPicker():boolean {
+  try{
+    const tab=window.open("","_blank");if(!tab)return false;
+    tab.opener=null;tab.location.replace(WHATSAPP_RECIPIENT_URL);return true;
+  }catch{return false;}
+}
+/** Invoke inside the user's click. Native share supplies the real private file;
+ * a web link cannot attach it. The desktop fallback initiates download and
+ * opens the recipient picker in the same gesture, never auto-sends a message.
+ * Cancellation or a rejected native share never suddenly opens a new app. */
+export async function deliverPreparedFileToWhatsApp(target:ShareTarget|null|undefined,file:File,title:string,download:(file:File)=>void,openPicker:()=>boolean,forceDesktop=false):Promise<WhatsAppDeliveryResult>{
+  if(!forceDesktop&&canSharePreparedFile(target,file)){
+    const native=await sharePreparedFile(target!,file,title);
+    if(native==="shared"||native==="cancelled")return {status:native,native};
+    return {status:"native-failed",native};
+  }
+  const native=forceDesktop?"skipped":"unsupported";
+  try{download(file);}catch{return {status:"download-required",native};}
+  let opened=false;try{opened=openPicker();}catch{/* keep the download available */}
+  return {status:opened?"whatsapp-opened":"whatsapp-popup-blocked",native};
+}
+export function whatsappDeliveryStatus(result:WhatsAppDeliveryResult):string {
+  switch(result.status){
+    case "shared":return "Paylaşım ekranı tamamlandı. WhatsApp’ı ve alıcıyı seçtiyseniz gönderimi uygulamada kontrol edin.";
+    case "cancelled":return "Paylaşım iptal edildi; PDF hazır. İsterseniz tekrar paylaşın veya indirin.";
+    case "native-failed":return "Dosya paylaşımı bu tarayıcıda açılamadı. WhatsApp’ı aç ve PDF indir düğmesine tekrar dokunun.";
+    case "whatsapp-opened":return "WhatsApp alıcı seçimi açıldı ve PDF indirmesi başlatıldı. İndirilenler’den ataç (+) → Belge ile ekleyin; kendiniz gönderin.";
+    case "whatsapp-popup-blocked":return "PDF indirmesi başlatıldı; WhatsApp penceresi açılamadı. WhatsApp’ı aç bağlantısını kullanın ve belgeyi ekleyin.";
+    case "download-required":return "PDF indirmesi başlatılamadı. PDF hazır; indir’i tekrar deneyin.";
+  }
+}

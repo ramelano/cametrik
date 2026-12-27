@@ -8,8 +8,10 @@ import {
   type CustomerLike, type FinanceAccount, type FinanceBill, type FinanceCashCount, type FinanceCheque, type FinanceEntry, type FinanceExtras, type FinanceParty, type JobLike, type PartyKind,
 } from "./model";
 import { Empty, Field, Segmented, Sheet, MoneyAmountInput, formatMoneyEntry, parseMoneyEntry, dateTR, parseAmount, relativeDue, tl } from "./ui";
-import { exportCsv, exportExcel, openTablePdf, printCompanyFields } from "./exports";
+import { exportCsv, exportExcel, printCompanyFields } from "./exports";
 import { ExportMenu, type ExportCompany } from "./ExportMenu";
+import {FinancePdfDialog} from "./FinancePdfDialog";
+import type {FinancePdfRequest} from "./finance-pdf";
 import type { MoneyIntent, MoneyExtra } from "./MoneyDialog";
 
 type Confirm = (o: { title: string; message: string; confirmLabel: string; onConfirm: () => void }) => void;
@@ -204,6 +206,7 @@ export function PayrollPane(props: AdvancedProps) {
 
 function PartyStatementSheet({ party, bills, entries, company, today, onClose, onPay }: { party: FinanceParty; bills: FinanceBill[]; entries: FinanceEntry[]; company: ExportCompany; today: string; onClose: () => void; onPay: () => void }) {
   const [from, setFrom] = useState(""); const [to, setTo] = useState("");
+  const [pdf,setPdf]=useState<FinancePdfRequest|null>(null);
   const st = useMemo(() => partyStatement(party, bills, entries, from, to || "9999-12-31"), [party, bills, entries, from, to]);
   const rows = [["Tarih", "Açıklama", "Belge / ödeme", "Borç (ödediğimiz)", "Alacak (aldığımız)", "Bakiye"], ...st.rows.map((r) => [dateTR(r.date), r.description, r.ref, r.debit || "", r.credit || "", r.balance])];
   const summary: Array<[string, string]> = [["Devreden", tl(st.opening)], ["Alışlar", tl(st.credit)], ["Ödemeler", tl(st.debit)], ["Kalan borcumuz", tl(st.closing)]];
@@ -211,7 +214,7 @@ function PartyStatementSheet({ party, bills, entries, company, today, onClose, o
   return (
     <Sheet wide onClose={onClose} title={party.name + " — cari ekstre"} subtitle="Alışlar borcunuzu artırır, ödemeler azaltır. Pozitif bakiye tedarikçiye borcunuzdur."
       footer={<div className="fx-foot-row is-wrap">
-        <button type="button" className="fx-btn is-ghost" onClick={() => openTablePdf("cari-ekstre-" + party.name, { title: "Cari hesap ekstresi", subtitle: party.name + " • " + period, ...printCompanyFields(company), header: rows[0] as string[], rows: rows.slice(1), moneyCols: [3, 4, 5], summary })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
+        <button type="button" className="fx-btn is-ghost" onClick={() => setPdf({kind:"table",name:"cari-ekstre-"+party.name,doc:{ title: "Cari hesap ekstresi", subtitle: party.name + " • " + period, ...printCompanyFields(company), header: rows[0] as string[], rows: rows.slice(1), moneyCols: [3, 4, 5], summary }})}><Printer className="w-4 h-4" /> PDF / WhatsApp</button>
         <button type="button" className="fx-btn is-ghost" onClick={() => exportExcel("cari-ekstre-" + party.name, [{ name: "Ekstre", rows, moneyCols: [3, 4, 5] }])}><FileSpreadsheet className="w-4 h-4" /> Excel</button>
         <button type="button" className="fx-btn is-ghost" onClick={() => exportCsv("cari-ekstre-" + party.name, rows)}><FileText className="w-4 h-4" /> CSV</button>
         <button type="button" className="fx-btn is-primary is-out" onClick={onPay}><ArrowUpRight className="w-4 h-4" /> Ödeme yap</button></div>}>
@@ -220,6 +223,7 @@ function PartyStatementSheet({ party, bills, entries, company, today, onClose, o
       {st.rows.length ? <div className="fx-table-wrap"><table className="fx-table"><thead><tr><th>Tarih</th><th>Açıklama</th><th className="n">Borç</th><th className="n">Alacak</th><th className="n">Bakiye</th></tr></thead>
         <tbody>{st.rows.map((r, i) => <tr key={i}><td>{dateTR(r.date)}</td><td>{r.description}{r.ref && <small>{r.ref}</small>}</td><td className="n">{r.debit ? tl(r.debit) : ""}</td><td className="n">{r.credit ? tl(r.credit) : ""}</td><td className="n">{tl(r.balance)}</td></tr>)}</tbody></table></div>
         : <Empty icon={FileText} title="Hareket yok" text="Bu cari için seçilen dönemde alış veya ödeme yok." />}
+      {pdf&&<FinancePdfDialog request={pdf} onClose={()=>setPdf(null)}/>}
     </Sheet>
   );
 }

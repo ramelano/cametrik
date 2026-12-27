@@ -34,8 +34,6 @@ import {
   UNVERIFIED_GLASS_WARNING,
   quoteGlassEstimates,
   glassLinesAreBlank,
-  glassPdfWhatsAppUrl,
-  normalizeWhatsAppDigits,
   jobGlassProfit,
   hasRecordedGlassCost,
   lineM2,
@@ -53,7 +51,7 @@ import {
 } from "../lib/glass-order";
 import type { WorkshopSettings } from "../lib/workshop-settings";
 import { persistPhone } from "../lib/phone";
-import { canSharePreparedFile, deliverPreparedFile, type PreparedDeliveryResult } from "../lib/prepared-file-share";
+import { canSharePreparedFile, deliverPreparedFileToWhatsApp, openWhatsAppRecipientPicker, WHATSAPP_RECIPIENT_URL, whatsappDeliveryStatus, type PreparedDeliveryResult, type WhatsAppDeliveryResult } from "../lib/prepared-file-share";
 import { downloadPdfFile } from "../lib/glass-order-pdf";
 
 type CustomerLike = { id: string; name: string; phone?: string; address?: string; addresses?: string[] };
@@ -118,7 +116,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
   const [preparedPdf, setPreparedPdf] = useState<{ key: string; file: File } | null>(null);
   const [sharingBusy, setSharingBusy] = useState(false);
   const [nativeFailedKey,setNativeFailedKey]=useState("");
-  const [pdfDelivery, setPdfDelivery] = useState<{key:string;result:PreparedDeliveryResult}|null>(null);
+  const [pdfDelivery, setPdfDelivery] = useState<{key:string;result:PreparedDeliveryResult|WhatsAppDeliveryResult}|null>(null);
   const [approvedFingerprint, setApprovedFingerprint] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [payAmount, setPayAmount] = useState("");
@@ -297,7 +295,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
       const pdf = await buildPdf(order);
       setPreparedPdf({ key: pdfKey(order), file: pdf.file });
       setPdfDelivery(null);setNativeFailedKey("");
-      showToast(canSharePreparedFile(navigator,pdf.file) ? "PDF hazır. Paylaş veya indir düğmesine dokunun." : "PDF hazır. PDF indir düğmesine dokunun; WhatsApp sohbetine dosyayı siz ekleyin.");
+      showToast("PDF hazır. WhatsApp paylaşımı veya ayrı indirme seçeneğini kullanın.");
     } catch {
       showToast("PDF oluşturulamadı. Tekrar deneyin veya Yazdır seçeneğini kullanın.");
     } finally { setPdfBusy(false); }
@@ -334,13 +332,10 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
     setSharingBusy(true);
     // On desktops, deliverPreparedFile synchronously downloads in this click.
     // On mobile the exact cached File enters native share without an async build.
-    void deliverPreparedFile(navigator,file,"Cam siparişi PDF",downloadPdfFile,!pdfShareAvailable).then(result=>{
+    void deliverPreparedFileToWhatsApp(navigator,file,"Cam siparişi PDF",downloadPdfFile,openWhatsAppRecipientPicker,!pdfShareAvailable).then(result=>{
       setPdfDelivery({key,result});
-      if(result.native==="failed") setNativeFailedKey(key);
-      if(result.status==="shared") showToast("Paylaşım ekranı tamamlandı.");
-      else if(result.status==="cancelled") showToast("Paylaşım tamamlanmadı; PDF hâlâ hazır.");
-      else if(result.status==="download-started") showToast("PDF indirme başlatıldı. WhatsApp sohbetine dosyayı siz ekleyin.");
-      else showToast("PDF hâlâ hazır. PDF indir düğmesini kullanarak tekrar deneyin.");
+      if(result.status==="native-failed") setNativeFailedKey(key);
+      showToast(whatsappDeliveryStatus(result));
     }).finally(()=>setSharingBusy(false));
   };
 
@@ -597,7 +592,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   pdfBusy: boolean;
   pdfReady: boolean;
   pdfShareAvailable:boolean;
-  pdfDelivery:PreparedDeliveryResult|null;
+  pdfDelivery:PreparedDeliveryResult|WhatsAppDeliveryResult|null;
   sharingBusy:boolean;
   approved: boolean;
   onApprove: (checked: boolean) => void;
@@ -828,16 +823,16 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
         {!documentReady && measuresValid && <button type="button" className="rounded-xl bg-slate-800 px-3 py-2 text-xs font-bold text-amber-200" disabled={pdfBusy} onClick={onDownloadPreliminary}>Tahmini kontrol PDF indir · kesim yapılmaz</button>}
         <div className="glass-share-actions">
           <button type="button" disabled={pdfBusy || sharingBusy} onClick={() => requireReview(onSharePdf)} className="glass-share-primary inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3 text-sm font-extrabold text-slate-950 disabled:opacity-60">
-            {pdfReady&&!pdfShareAvailable?<Download className="w-4 h-4"/>:<Share2 className="w-4 h-4"/>} {pdfBusy ? "PDF hazırlanıyor…" : sharingBusy ? "Paylaşım açılıyor…" : pdfReady ? pdfShareAvailable ? "Hazır PDF’yi paylaş" : "PDF indir" : "Camcı PDF’sini hazırla"}
+            <Share2 className="w-4 h-4"/> {pdfBusy ? "PDF hazırlanıyor…" : sharingBusy ? "Paylaşım açılıyor…" : pdfReady ? pdfShareAvailable ? "WhatsApp’ta PDF paylaş" : "WhatsApp’ı aç ve PDF indir" : "Camcı PDF’sini hazırla"}
           </button>
-          {documentReady && pdfReady && <a href={glassPdfWhatsAppUrl(workshop.supplierWhatsapp)} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 px-4 py-3 text-sm font-bold text-emerald-300"><MessageCircle className="w-4 h-4"/> Camcı WhatsApp sohbetini aç</a>}
-          {documentReady && pdfReady && pdfShareAvailable && <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onDownloadPdf)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-60"><Download className="w-4 h-4"/> PDF indir</button>}
+          {documentReady && pdfReady && <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald-500/20 border border-emerald-500/30 px-4 py-3 text-sm font-bold text-emerald-300"><MessageCircle className="w-4 h-4"/> WhatsApp’ta alıcı seç</a>}
+          {documentReady && pdfReady && <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onDownloadPdf)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-sky-500 px-4 py-3 text-sm font-bold text-slate-950 disabled:opacity-60"><Download className="w-4 h-4"/> PDF indir</button>}
           <details className="glass-detail"><summary>Diğer belge işlemleri</summary><div className="flex flex-wrap gap-2 mt-2">
           <button type="button" disabled={pdfBusy||sharingBusy} onClick={() => requireReview(onPrint)} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-800 px-4 py-3 text-sm font-bold text-white">
             <Printer className="w-4 h-4" /> Yazdır
           </button></div></details>
         </div>
-        {documentReady && <p role="status" className="text-xs text-sky-300">{!pdfReady ? "Önce PDF’yi hazırlayın." : pdfDelivery?.status==="shared" ? "Paylaşım ekranı tamamlandı. Belgeyi gönderip göndermediğinizi seçtiğiniz uygulamada kontrol edin." : pdfDelivery?.status==="cancelled" ? "Paylaşım tamamlanmadı; PDF hâlâ hazır. Tekrar paylaşabilir veya PDF indir’i seçebilirsiniz." : pdfDelivery?.status==="download-started" ? "İndirme başlatıldı. İndirilenler’den PDF’yi bulun; WhatsApp sohbetinde ataç (+) → Belge ile ekleyin ve kendiniz gönderin." : pdfDelivery?.status==="download-required" ? "İndirme başlatılamadı. PDF hazır; PDF indir’e tekrar dokunun." : pdfShareAvailable ? "PDF hazır. Paylaşarak uygulama seçin veya PDF indir’i kullanın." : "Bu tarayıcı doğrudan dosya paylaşımını desteklemiyor. PDF indir’i seçin, ardından WhatsApp sohbetini açıp belgeyi ekleyin."}</p>}
+        {documentReady && <p role="status" className="text-xs text-sky-300">{!pdfReady ? "Önce PDF’yi hazırlayın." : pdfDelivery?.status==="shared" ? "Paylaşım ekranı tamamlandı. Belgeyi gönderip göndermediğinizi seçtiğiniz uygulamada kontrol edin." : pdfDelivery?.status==="cancelled" ? "Paylaşım tamamlanmadı; PDF hâlâ hazır. Tekrar paylaşabilir veya PDF indir’i seçebilirsiniz." : pdfDelivery?.status==="download-started" ? "İndirme başlatıldı. İndirilenler’den PDF’yi bulun; WhatsApp sohbetinde ataç (+) → Belge ile ekleyin ve kendiniz gönderin." : pdfDelivery?.status==="download-required" ? "İndirme başlatılamadı. PDF hazır; PDF indir’e tekrar dokunun." : pdfDelivery?.status==="whatsapp-opened" || pdfDelivery?.status==="whatsapp-popup-blocked" || pdfDelivery?.status==="native-failed" ? whatsappDeliveryStatus(pdfDelivery as WhatsAppDeliveryResult) : pdfShareAvailable ? "PDF hazır. WhatsApp’ı ve istediğiniz kişiyi seçin." : "WhatsApp alıcı seçimi ve PDF indirme aynı düğmeyle başlatılır; dosyayı belge olarak ekleyin."}</p>}
         <div className="glass-order-confirmation">
           <strong className="text-sm">{order.orderStatus==="draft"?"Taslak kaydedildi · borç henüz oluşmadı":"Sipariş verildi · borç muhasebe özetinde"}</strong>
           <p className="text-xs text-slate-400">{order.orderStatus === "draft" ? "PDF paylaşımı borç oluşturmaz. Camcıya gerçekten sipariş verdiğinizde aşağıdaki düğmeyi kullanın." : "Sipariş kaydı ön muhasebe ve ana ekranla eşleşir. Ödemeleri Camcı Borç bölümünden takip edin."}</p>
@@ -845,7 +840,7 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
           {order.orderStatus!=="draft" && <button type="button" onClick={onOpenDebt} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Camcı Borç ve ödemeleri aç</button>}
           {order.orderStatus!=="draft" && <button type="button" disabled={commitBusy} onClick={onReturnDraft} className="text-xs font-bold text-rose-300">Yanlış işaretlendi / sipariş iptal edildi</button>}
         </div>
-        <p className="text-[11px] text-slate-400">Müşteri adı, telefonu, adresi ve satış tutarı camcı belgesine eklenmez. WhatsApp bağlantısı yalnız bir mesaj taslağını açar; PDF’yi otomatik eklemez veya göndermez. {normalizeWhatsAppDigits(workshop.supplierWhatsapp) ? "Ayarlar’daki camcı numarası kullanılır." : "Camcı numarası yoksa alıcıyı siz seçersiniz."}</p>
+        <p className="text-[11px] text-slate-400">Müşteri adı, telefonu, adresi ve satış tutarı camcı belgesine eklenmez. WhatsApp bağlantısı yalnız bir mesaj taslağını açar; PDF’yi otomatik eklemez veya göndermez. Alıcıyı siz seçersiniz.</p>
 
       </section>
       <button type="button" onClick={onDelete} className="text-xs font-bold text-rose-300">Siparişi sil</button>

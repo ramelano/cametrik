@@ -8,9 +8,11 @@ import {
   type AccountType, type CustomerLike, type DueItem, type FinanceAccount, type FinanceEntry, type FinanceExtras, type FinanceInstallment, type FinanceRecurring, type FinanceTransfer, type JobLike, type JobStatus,
 } from "./model";
 import { Empty, Field, Progress, Segmented, Sheet, dateTR, parseAmount, parseMoneyEntry, MoneyAmountInput, relativeDue, tl } from "./ui";
-import { exportCsv, exportExcel, openHtml, openStatement, receiptHtml, printCompanyFields, type PrintCompany } from "./exports";
+import { exportCsv, exportExcel, printCompanyFields, type PrintCompany } from "./exports";
 import { ComparisonBars } from "../components/ComparisonBars";
 import { ExportMenu } from "./ExportMenu";
+import {FinancePdfDialog} from "./FinancePdfDialog";
+import type {FinancePdfRequest} from "./finance-pdf";
 import { CashCountSection, ChequesPane, DataExportCard, ImportCard, PartiesPane, PayrollPane, PeriodLockCard } from "./Advanced";
 import type { MoneyIntent, MoneyExtra } from "./MoneyDialog";
 import type { ReceiptApi } from "./receipts";
@@ -220,7 +222,7 @@ function EntryRow({ entry, name, accounts, onEdit, onDelete, onReceipt, onPrint,
         <span className="fx-row-amt">{incoming ? "+" : "−"}{tl(entry.amount)}</span>
       </button>
       {(onReceipt || onDelete || onPrint) && <span className="fx-row-actions">
-        {onPrint && incoming && <button type="button" className="fx-icon-btn" onClick={onPrint} aria-label="Tahsilat makbuzu yazdır" title="Tahsilat makbuzu"><Printer className="w-4 h-4" /></button>}
+        {onPrint && incoming && <button type="button" className="fx-icon-btn" onClick={onPrint} aria-label="Tahsilat makbuzu PDF paylaş" title="Tahsilat makbuzu"><Printer className="w-4 h-4" /></button>}
         {entry.attachmentPath && onReceipt && <button type="button" className="fx-icon-btn" onClick={onReceipt} aria-label="Belgeyi aç"><Paperclip className="w-4 h-4" /></button>}
         {onEdit && <button type="button" className="fx-icon-btn" onClick={onEdit} aria-label="Düzenle"><Pencil className="w-4 h-4" /></button>}
         {onDelete && <button type="button" className="fx-icon-btn is-danger" onClick={onDelete} aria-label="Sil"><Trash2 className="w-4 h-4" /></button>}
@@ -337,6 +339,7 @@ function rangeDates(range: Range, today: string, custom: { from: string; to: str
   return { from: "", to: "" };
 }
 function LedgerPane(props: FinanceModuleProps) {
+  const [pdf,setPdf]=useState<FinancePdfRequest|null>(null);
   const { entries, customers, accounts, defaultAccountId, today } = props;
   const [search, setSearch] = useState("");
   const [range, setRange] = useState<Range>("all");
@@ -361,7 +364,7 @@ function LedgerPane(props: FinanceModuleProps) {
     try { const url = await props.receipts.url(e.attachmentPath); if (win) win.location.href = url; else window.location.href = url; }
     catch { win?.close(); props.showToast("Belge açılamadı; bağlantınızı kontrol edin."); }
   };
-  const printReceipt = (e: FinanceEntry) => openHtml("makbuz-" + (e.documentNo || e.date), receiptHtml({ ...printCompanyFields(props.company), documentNo: e.documentType === "makbuz" ? e.documentNo || "" : "", date: e.date, payer: displayCustomerName(e, customersById) || "—", amount: e.amount, method: methodLabel(e.paymentMethod), description: e.description || e.category || "", jobRef: e.quoteCode || "" }));
+  const printReceipt = (e: FinanceEntry) => setPdf({kind:"receipt",name:"makbuz-"+(e.documentNo||e.date),doc:{ ...printCompanyFields(props.company), documentNo: e.documentType === "makbuz" ? e.documentNo || "" : "", date: e.date, payer: displayCustomerName(e, customersById) || "—", amount: e.amount, method: methodLabel(e.paymentMethod), description: e.description || e.category || "", jobRef: e.quoteCode || "" }});
   const rows = () => [["Tarih", "Tür", "Müşteri / Kime", "Açıklama", "Kategori", "Ödeme şekli", "Hesap", "İş", "Giren", "Çıkan", "KDV oranı", "İçindeki KDV", "Vade", "Durum", "Belge"], ...list.map((e) => {
     const inc = isIncomingKind(String(e.kind));
     return [dateTR(e.date), KIND_LABELS[String(e.kind)] || e.kind, displayCustomerName(e, customersById), e.description || "", e.category || "", methodLabel(e.paymentMethod), accounts.find((a) => a.id === resolveAccountId(e, accounts, defaultAccountId))?.name || "", e.quoteCode || "", inc ? e.amount : "", inc ? "" : e.amount, e.vatRate == null ? "" : e.vatRate, e.vatRate == null ? "" : vatPart(e.amount, e.vatRate), e.dueDate ? dateTR(e.dueDate) : "", isRealized(e) ? "Gerçekleşti" : "Vadeli", docLabel(e.documentType, e.documentNo)];
@@ -391,6 +394,7 @@ function LedgerPane(props: FinanceModuleProps) {
           : <Empty icon={FileText} title={entries.length ? "Eşleşen hareket yok" : "Henüz hareket yok"} text={entries.length ? "Arama veya filtreleri değiştirin." : "“Para Geldi” veya “Para Çıktı” ile ilk kaydınızı ekleyin."} />}
         {list.length > limit && <button type="button" className="fx-btn is-ghost fx-more" onClick={() => setLimit(limit + 100)}>Daha fazla göster ({list.length - limit})</button>}
         <p className="fx-hint">Ödeme şekli bilinmeyen eski kayıtlar “{UNSPECIFIED_METHOD}” olarak gösterilir; dokunup düzenleyebilirsiniz.</p>
+        {pdf&&<FinancePdfDialog request={pdf} onClose={()=>setPdf(null)}/>}
       </section>
     </div>
   );
@@ -731,6 +735,7 @@ export function StatementSheet({ customerKey, jobs, entries, customers, receivab
 }) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [pdf,setPdf]=useState<FinancePdfRequest|null>(null);
   const st = useMemo(() => customerStatement(customerKey, jobs, entries, customers, from, to || "9999-12-31"), [customerKey, jobs, entries, customers, from, to]);
   const balance = receivables.balances.get(customerKey);
   const name = balance?.name || customers.find((c) => lower(c.name) === customerKey)?.name || customerKey;
@@ -742,7 +747,7 @@ export function StatementSheet({ customerKey, jobs, entries, customers, receivab
   return (
     <Sheet wide onClose={onClose} title={name + " — Cari hesap"} subtitle="Onaylı işler borç, ödemeler alacak olarak gösterilir. Giderler bu hesabı etkilemez."
       footer={<div className="fx-foot-row is-wrap">
-        <div className="fx-foot-actions"><button type="button" className="fx-btn is-ghost" onClick={() => openStatement({ ...printCompanyFields(company), customerName: name, from, to, opening: st.opening, rows: st.rows, debit: st.debit, credit: st.credit, closing: st.closing, printedAt })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
+        <div className="fx-foot-actions"><button type="button" className="fx-btn is-ghost" onClick={() => setPdf({kind:"statement",name:"cari-ekstre-"+name,doc:{ ...printCompanyFields(company), customerName: name, from, to, opening: st.opening, rows: st.rows, debit: st.debit, credit: st.credit, closing: st.closing, printedAt }})}><Printer className="w-4 h-4" /> PDF / WhatsApp</button>
           <button type="button" className="fx-btn is-ghost" onClick={() => exportExcel("cari-ekstre-" + name, [{ name: "Ekstre", rows: excelRows }])}><FileSpreadsheet className="w-4 h-4" /> Excel</button></div>
         <button type="button" className="fx-btn is-primary is-in" onClick={() => onOpenMoney({ direction: "in", customerKey, quoteId: customerJobs.find((s) => !s.done)?.job.id })}><ArrowDownLeft className="w-4 h-4" /> Para Geldi</button></div>}>
       <div className="fx-stack">
@@ -759,6 +764,7 @@ export function StatementSheet({ customerKey, jobs, entries, customers, receivab
           {st.rows.map((r, i) => <tr key={i}><td>{dateTR(r.date)}</td><td>{r.description}<small>{[r.ref, r.method].filter(Boolean).join(" • ")}</small></td><td className="n">{r.debit ? tl(r.debit) : ""}</td><td className="n is-in">{r.credit ? tl(r.credit) : ""}</td><td className="n"><b>{tl(r.balance)}</b></td></tr>)}
           {!st.rows.length && <tr><td colSpan={5} className="fx-muted">Bu dönemde hareket yok.</td></tr>}
         </tbody></table></div>
+        {pdf&&<FinancePdfDialog request={pdf} onClose={()=>setPdf(null)}/>}
         {ownEntries.length > 0 && <><h3 className="fx-sub">Bu müşteriye ait kayıtlar</h3><ul className="fx-rows">{ownEntries.slice(0, 30).map((e) => <EntryRow key={e.id} entry={e} name={displayCustomerName(e, customersById)} accounts={accounts} onEdit={() => onOpenMoney({ direction: isIncomingKind(String(e.kind)) ? "in" : "out", entry: e })} onDelete={() => onDeleteEntry(e)} />)}</ul></>}
       </div>
     </Sheet>

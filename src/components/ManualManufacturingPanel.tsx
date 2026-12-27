@@ -4,6 +4,7 @@ import { blankManualCutRow, manualCutListStatus, manualFacadeFingerprint, normal
 import { quoteGlassEstimates } from "../lib/glass-order";
 import { profileCutPlans } from "../lib/system-opening";
 import { documentStockMm, type ReferenceItem } from "../lib/document-reference";
+import { PreparedPdfActions } from "./PreparedPdfActions";
 import { optimizeProfileCuts } from "../lib/cutting";
 import type { WorkshopSettings } from "../lib/workshop-settings";
 
@@ -17,7 +18,8 @@ type Props = {
   readOnly:boolean;
   onClose:()=>void;
   onSave:(itemId:string,list:ManualCutList,expectedGeometry:string,expectedStored:string)=>boolean;
-  onExport:(mode:"pdf"|"print")=>void;
+  onExport:(mode:"prepare"|"pdf"|"print")=>void;
+  preparedFile:File|null;
 };
 const empty = ():ManualCutList => ({rows:[],source:"",verifiedBy:"",verification:null});
 const storedSignature = (item:Item) => JSON.stringify(normalizeManualCutList(item.manualCutList)??null);
@@ -29,7 +31,7 @@ const labelClass="grid gap-1 text-xs font-semibold text-slate-200";
 const numberInput = (value:string) => value==="" ? null : Number.isFinite(Number(value)) ? Number(value) : null;
 const statusLabel={missing:"Profil listesi yok",draft:"Taslak · doğrulanmadı",stale:"Yapılandırma değişti · yeniden doğrula",verified:"Profil listesi doğrulandı"} as const;
 
-export function ManualManufacturingPanel({quote,workshop,busy,readOnly,onSave,onClose,onExport}:Props) {
+export function ManualManufacturingPanel({quote,workshop,busy,readOnly,onSave,onClose,onExport,preparedFile}:Props) {
   const items=Array.isArray(quote.items)?quote.items:[];
   const [selected,setSelected]=useState(items[0]?.id||"");
   const [drafts,setDrafts]=useState<Record<string,Draft>>({});
@@ -153,7 +155,7 @@ export function ManualManufacturingPanel({quote,workshop,busy,readOnly,onSave,on
       </>}
       {dirty&&<p role="status" className="text-sm text-amber-200">PDF hazırlamadan önce değiştirilen tüm cephe taslaklarını kaydedin veya bırakın.</p>}
       <footer className="flex flex-wrap gap-2 border-t border-slate-700 pt-3">
-        <button className={primary} type="button" disabled={busy||dirty||!items.length} onClick={()=>onExport("pdf")}>{busy?"Hazırlanıyor…":"İmalat PDF indir"}</button>
+        {preparedFile&&!dirty?<PreparedPdfActions file={preparedFile} disabled={busy||!items.length} primaryClass={primary} secondaryClass={secondary}/>:<><button className={primary} type="button" disabled={busy||dirty||!items.length} onClick={()=>onExport("prepare")}>{busy?"Hazırlanıyor…":"İmalat PDF hazırla"}</button><button className={secondary} type="button" disabled={busy||dirty||!items.length} onClick={()=>onExport("pdf")}>İmalat PDF indir</button></>}
         <button className={secondary} type="button" disabled={busy||dirty||!items.length} onClick={()=>onExport("print")}>İmalat Formu Yazdır</button>
       </footer>
     </div>

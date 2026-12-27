@@ -128,6 +128,7 @@ test("partial installment remains collectible and selected job report CSV is the
 });
 
 test("preliminary glass rows cannot be issued or shared until the actual row is independently verified",async({page})=>{
+ await mockNativeFileShare(page);
  await seed(page,{"marhlab.tenant.qa.glass-orders":[{id:"synthetic",orderCode:"CAMQA001",customerName:"SENTETIK",orderStatus:"draft",unitPriceOverride:1000,lines:[{id:"line1",widthMm:3460,heightMm:913,quantity:9,glassColor:"Şeffaf",glassFeature:"8mm Temperli",note:"QA",holeNote:"",measureSource:"estimate"}]}]});
  await page.goto("/#/member/glass");
  await page.getByText("CAMQA001",{exact:true}).click();
@@ -146,13 +147,16 @@ test("preliminary glass rows cannot be issued or shared until the actual row is 
  await editor.getByRole("button",{name:/Bu gerçek ölçü satırını doğrula/}).click();
  await expect(confirm).toBeEnabled(); await confirm.check();
  await expect(editor.getByText("✓ Ölçüler bu oturumda onaylandı")).toBeVisible();
+ await editor.getByRole("button",{name:"Camcı PDF’sini hazırla"}).click();
+ await editor.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+ await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF"]);
  await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).fill("3345");
  await expect(confirm).toBeDisabled();
  await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
 });
 
 test("new Winnice field reference: reversed glass, independent draft optimization and internal PDF",async({page})=>{
-  await seed(page);await page.setViewportSize({width:390,height:844});
+  await mockNativeFileShare(page);await seed(page);await page.setViewportSize({width:390,height:844});
   await page.goto("/#/member/studio");
   await page.locator("#quote-field-customerName").fill("SENTETIK REFERANS");
   await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
@@ -166,16 +170,70 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await expect(panel).toContainText("15 boy");await expect(panel).toContainText("387 mm");await expect(panel).toContainText("51.729 mm");
   await panel.getByText(/PDF malzemelerini seç/).click();
   await panel.getByLabel(/153-15-03-04/).uncheck();
-  for(const button of ["Malzeme listesi PDF","Alüminyum alım planı PDF","Kesim optimizasyonu PDF"]){
-    const [download]=await Promise.all([page.waitForEvent("download"),panel.getByRole("button",{name:button}).click()]);
+  for(const button of ["Malzeme listesi PDF hazırla","Alüminyum alım planı PDF hazırla","Kesim optimizasyonu PDF hazırla"]){
+    await panel.getByRole("button",{name:button,exact:true}).click();
+    const ready=panel.getByLabel("Hazır referans PDF");await expect(ready).toBeVisible();
+    await expect(panel.getByRole("button",{name:button,exact:true})).toBeEnabled();
+    await ready.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+    const [download]=await Promise.all([page.waitForEvent("download"),ready.getByRole("button",{name:"PDF İndir",exact:true}).click()]);
     const bytes=await fs.readFile((await download.path())!);expect(bytes.subarray(0,4).toString()).toBe("%PDF");expect(bytes.toString("latin1")).toContain("/MediaBox [0 0 595.28 841.89]");
   }
   await panel.getByText("İç maliyet analizi · isteğe bağlı",{exact:true}).click();
-  await expect(panel.getByRole("button",{name:"İç maliyet analizi PDF"})).toBeDisabled();
+  await expect(panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"})).toBeDisabled();
   for(const [label,value] of [["Cam / m²", "1000"],["Alüminyum / kg","300"],["Aksesuar + motor toplamı","100"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
   await expect(panel.getByLabel("Maliyet analizi sonucu")).toContainText("Kâr oranı");
-  const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByRole("button",{name:"İç maliyet analizi PDF"}).click()]);
+  await panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"}).click();
+  await expect(panel.getByLabel("Hazır referans PDF")).toContainText("İç maliyet analizi PDF hazır");
+  await panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+  await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF","%PDF"]);
+  const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"PDF İndir",exact:true}).click()]);
   const pdf=await fs.readFile((await cost.path())!);expect(pdf.subarray(0,4).toString()).toBe("%PDF");
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]"))).toEqual([]);
   // These preview documents cannot create a real stock, quote or accounting record.
+});
+
+
+async function mockNativeFileShare(page:Page){
+  await page.addInitScript(()=>{
+    const state={files:[] as Array<{name:string;type:string;magic:string}>,opened:[] as string[]};(window as any).__shareQa=state;
+    Object.defineProperty(navigator,"canShare",{configurable:true,value:(d:ShareData)=>Boolean(d.files?.length)});
+    Object.defineProperty(navigator,"share",{configurable:true,value:async(d:ShareData)=>{for(const f of d.files||[]){const bytes=await f.slice(0,4).arrayBuffer();state.files.push({name:f.name,type:f.type,magic:String.fromCharCode(...new Uint8Array(bytes))});}}});
+    (window as any).open=()=>({opener:null,location:{replace:(url:string)=>state.opened.push(url)}});
+  });
+}
+async function mockDesktopShare(page:Page){
+  await page.addInitScript(()=>{
+    const state={opened:[] as string[]};(window as any).__shareQa=state;
+    Object.defineProperty(navigator,"canShare",{configurable:true,value:()=>false});
+    (window as any).open=()=>({opener:null,location:{replace:(url:string)=>state.opened.push(url)}});
+  });
+}
+const qaQuote={id:"q-wa",orderCode:"WA-QA",customerName:"PRIVATE QA",customerPhone:"05550001122",status:"approved",date,projectTitle:"QA",vatIncluded:true,vatRate:20,discountPercent:0,showValidity:true,validityDays:7,terms:"KDV HARİÇ",items:[{...facade(1),facadeName:"QA cephe",holeNote:"",glassReferenceId:"giosafe-3500x2800-3-4+12+4-v1"}]};
+test("customer, site and manufacturing share real private files without choosing a recipient automatically",async({page})=>{
+ await mockNativeFileShare(page);await seed(page,{"marhlab.tenant.qa.quotes":[qaQuote]});
+ await page.goto("/#/member/approved");await page.getByRole("button",{name:"Teklif PDF",exact:true}).first().click();
+ await page.getByRole("button",{name:/PDF hazırla/}).click();await page.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+ await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF"]);
+ await page.getByRole("tab",{name:"Usta / Şantiye (Fiyatsız)"}).click();await page.getByRole("button",{name:/PDF hazırla/}).click();await page.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+ await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.name))).toEqual([expect.stringMatching(/TEKLIF/),expect.stringMatching(/SANTIYE_URETIM/)]);
+ expect(await page.evaluate(()=>(window as any).__shareQa.opened)).toEqual([]);
+ await page.goto("/#/member/approved");await page.getByText("Proje detayları ve işlemler",{exact:true}).first().click();await page.getByRole("button",{name:/İmalat Formu.*Atölye/}).first().click();
+ await page.getByRole("button",{name:"İmalat PDF hazırla"}).click();await page.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
+ await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF"]);
+ await expect(page.getByRole("button",{name:"PDF İndir",exact:true})).toBeVisible();
+});
+test("desktop WhatsApp choice opens with PDF download only, no personal details in URL",async({page})=>{
+ await mockDesktopShare(page);await seed(page,{"marhlab.tenant.qa.quotes":[qaQuote]});await page.goto("/#/member/approved");await page.getByRole("button",{name:"Teklif PDF",exact:true}).first().click();
+ await page.getByRole("button",{name:/PDF hazırla/}).click();await expect(page.getByRole("button",{name:"PDF İndir",exact:true})).toBeVisible();
+ const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"WhatsApp’ı aç ve PDF indir"}).click()]);
+ expect((await fs.readFile((await download.path())!)).subarray(0,4).toString()).toBe("%PDF");const opened=await page.evaluate(()=>(window as any).__shareQa.opened as string[]);expect(opened).toHaveLength(1);expect(new URL(opened[0]).pathname).toBe("/");expect(decodeURIComponent(opened[0])).not.toMatch(/PRIVATE QA|05550001122|WA-QA|₺/);
+ const [separate]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"PDF İndir",exact:true}).click()]);expect(separate.suggestedFilename()).toBe(download.suggestedFilename());expect(await page.evaluate(()=>(window as any).__shareQa.opened.length)).toBe(1);
+});
+test("finance ledger report and receipt are real downloadable PDFs with share action",async({page})=>{
+ await mockNativeFileShare(page);await seed(page,{"marhlab.tenant.qa.quotes":[qaQuote],"marhlab.tenant.qa.finance":[{id:"receipt-wa",kind:"income",date:today,amount:5000,quoteId:qaQuote.id,quoteCode:qaQuote.orderCode,customerName:qaQuote.customerName,documentType:"makbuz",documentNo:"QA-MKB",description:"Sentetik tahsilat",paymentMethod:"Nakit"}]});
+ await page.goto("/#/member/accounting");await page.locator(".fx-module-groups").getByRole("button",{name:"Kasa ve işlemler",exact:true}).click();
+ await page.getByRole("button",{name:"Tahsilat makbuzu PDF paylaş"}).click();let dialog=page.getByRole("dialog",{name:"Muhasebe PDF paylaşımı"});await dialog.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF"]);
+ await dialog.getByRole("button",{name:"PDF paylaşımını kapat"}).click();await page.getByRole("button",{name:"Dışa aktar",exact:true}).first().click();await page.getByRole("button",{name:/PDF \/ WhatsApp/}).click();dialog=page.getByRole("dialog",{name:"Muhasebe PDF paylaşımı"});
+ const [download]=await Promise.all([page.waitForEvent("download"),dialog.getByRole("button",{name:"PDF İndir",exact:true}).click()]);const bytes=await fs.readFile((await download.path())!);expect(bytes.toString("latin1")).toContain("/MediaBox [0 0 841.89 595.28]");
+ await dialog.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF"]);
 });
