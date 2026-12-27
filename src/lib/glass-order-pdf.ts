@@ -1,12 +1,16 @@
 // Cam siparişi A4 PDF: tarayıcı canvas'ında Türkçe gliflerle çizilir, JPEG sayfalar PDF 1.4'e gömülür.
-// Ağır PDF kütüphanesi yok; bu modül yalnızca paylaşım/indirme anında lazy yüklenir.
+// Ağır PDF kütüphanesi yok; görselin üzerine seçilebilir Unicode metin katmanı eklenir.
 
 import { firmInitials } from "./brand";
+import { buildPdfTextFonts, captureCanvasText, fitPdfImage, pdfTextCommands, visiblePdfTextRuns, type PdfTextRun } from "./pdf-text-layer";
 import {
   calcGlassOrderCost,
   formatTl,
   lineM2,
   summarizeGlassLines,
+  rawGlassAreaM2,
+  glassOrderMeasurementsVerified,
+  UNVERIFIED_GLASS_WARNING,
   type GlassOrder,
   type GlassOrderLine,
   type GlassSupplierPrice,
@@ -22,6 +26,7 @@ export type JpegPdfPage = {
   bytes: Uint8Array;
   width: number;
   height: number;
+  textRuns?: PdfTextRun[];
 };
 
 export type GlassOrderPdfOptions = {
@@ -33,6 +38,8 @@ export type GlassOrderPdfOptions = {
   prices?: GlassSupplierPrice[];
   inkSaver?: boolean;
   includeSupplierCost?: boolean;
+  /** A control copy is never supplier-ready, even if all rows have reviews. */
+  forcePreliminary?: boolean;
 };
 
 export type GlassOrderPdfResult = {
@@ -78,8 +85,8 @@ export function sanitizeGlassOrderPdfFilename(orderCode?: string | null): string
   return `CAM_SIPARISI_${safe}.pdf`;
 }
 
-export function glassOrderPdfFilename(order: Pick<GlassOrder, "orderCode"> | null | undefined): string {
-  return sanitizeGlassOrderPdfFilename(order?.orderCode);
+export function glassOrderPdfFilename(order: Pick<GlassOrder, "orderCode"> | null | undefined, preliminary = false): string {
+  return (preliminary ? "ON_KONTROL_" : "") + sanitizeGlassOrderPdfFilename(order?.orderCode);
 }
 
 export function splitGlassOrderLinesForPages(lineCount: number, firstPageCapacity: number, nextPageCapacity: number): number[][] {
@@ -156,12 +163,14 @@ export function buildPdfFromJpegPages(pages: JpegPdfPage[]): Uint8Array {
   const catalogId = addObject(ascii(""));
   const pagesId = addObject(ascii(""));
   const pageIds: number[] = [];
+  const pageText = safePages.map(page => visiblePdfTextRuns(page.textRuns, page.width, page.height));
+  const fonts = buildPdfTextFonts(pageText.flat(), addObject);
 
-  for (const page of safePages) {
+  for (const [index, page] of safePages.entries()) {
     const imageId = objects.length + 2;
     const contentId = objects.length + 3;
     const pageId = addObject(ascii(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4_WIDTH_PT} ${A4_HEIGHT_PT}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4_WIDTH_PT} ${A4_HEIGHT_PT}] /Resources << /XObject << /Im0 ${imageId} 0 R >> ${fonts.resources} >> /Contents ${contentId} 0 R >>`,
     ));
     pageIds.push(pageId);
 
@@ -170,7 +179,9 @@ export function buildPdfFromJpegPages(pages: JpegPdfPage[]): Uint8Array {
     );
     addObject(concatBytes([imageHeader, page.bytes, ascii("\nendstream")]));
 
-    const content = `q\n${A4_WIDTH_PT} 0 0 ${A4_HEIGHT_PT} 0 0 cm\n/Im0 Do\nQ\n`;
+    const placed = fitPdfImage(page.width, page.height, A4_WIDTH_PT, A4_HEIGHT_PT);
+    const content = `q\n${placed.width.toFixed(5)} 0 0 ${placed.height.toFixed(5)} ${placed.x.toFixed(5)} ${placed.y.toFixed(5)} cm\n/Im0 Do\nQ\n`
+      + pdfTextCommands(pageText[index], fonts, placed);
     const contentBytes = ascii(content);
     addObject(concatBytes([
       ascii(`<< /Length ${contentBytes.length} >>\nstream\n`),
@@ -267,11 +278,11 @@ function createPageCanvas() {
   return { canvas,ctx };
 }
 
-function header(ctx: CanvasRenderingContext2D, order: GlassOrder, options: GlassOrderPdfOptions, logo: HTMLImageElement | null, p:Palette) {
+function header(ctx: CanvasRenderingContext2D, order: GlassOrder, options: GlassOrderPdfOptions, logo: HTMLImageElement | null, p:Palette, preliminary: boolean) {
   box(ctx,0,0,A4_CANVAS_WIDTH,A4_CANVAS_HEIGHT,"#ffffff");
   box(ctx,MARGIN,52,8,116,p.line);
-  text(ctx,"CAM SİPARİŞİ",MARGIN+32,108,54,p.accent,800);
-  text(ctx,"CAMCI NÜSHASI · TÜM ÖLÇÜLER mm",MARGIN+32,153,26,p.muted,700);
+  text(ctx,preliminary?"CAM ÖLÇÜ KONTROLÜ":"CAM SİPARİŞİ",MARGIN+32,108,54,preliminary?"#8b431a":p.accent,800);
+  text(ctx,preliminary?UNVERIFIED_GLASS_WARNING:"CAMCI NÜSHASI · TÜM ÖLÇÜLER mm",MARGIN+32,153,26,preliminary?"#8b431a":p.muted,800,"left",CONTENT_WIDTH-155);
   const logoX=A4_CANVAS_WIDTH-MARGIN-119;
   if(logo){const scale=Math.min(116/logo.naturalWidth,116/logo.naturalHeight);const w=logo.naturalWidth*scale,h=logo.naturalHeight*scale;ctx.drawImage(logo,logoX+(116-w)/2,52+(116-h)/2,w,h);}
   else {box(ctx,logoX,52,116,116,p.soft,p.line);text(ctx,firmInitials(options.companyName||"Cametrik"),logoX+58,125,40,p.accent,800,"center");}
@@ -289,7 +300,7 @@ function header(ctx: CanvasRenderingContext2D, order: GlassOrder, options: Glass
     text(ctx,value,x+17,y+76,31,p.text,750,"left",w-34);
   });
   text(ctx,order.quoteCode?"İş referansı: "+order.quoteCode:"Ölçü birimi: mm · Alan: m²",MARGIN,427,23,p.muted,600,"left",CONTENT_WIDTH);
-  text(ctx,"Üretimden önce ölçü, cam işlemi ve delik bilgisini karşılıklı teyit edin.",MARGIN,463,24,p.accent,650,"left",CONTENT_WIDTH);
+  text(ctx,preliminary?"Ön kontrol nüshasıdır. Camcıya nihai sipariş olarak gönderilmez.":"Üretimden önce ölçü, cam işlemi ve delik bilgisini karşılıklı teyit edin.",MARGIN,463,24,preliminary?"#8b431a":p.accent,650,"left",CONTENT_WIDTH);
 }
 
 type RenderRow={ cells:string[][]; number:number; continuation:boolean; height:number; };
@@ -347,7 +358,12 @@ function drawSummary(ctx:CanvasRenderingContext2D,order:GlassOrder,y:number,p:Pa
   text(ctx,"SİPARİŞ TOPLAMI",MARGIN+22,y+43,25,p.muted,750);
   text(ctx,`${order.lines.length} ölçü satırı`,MARGIN+22,y+84,31,p.text,650);
   text(ctx,`${summary.totalQty} ADET`,MARGIN+CONTENT_WIDTH*.58,y+77,40,p.accent,800,"center");
-  text(ctx,`${formatGlassM2(summary.totalM2)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+77,40,p.accent,800,"right");
+  const technical=rawGlassAreaM2(order.lines||[]);
+  const technicalRounded=Math.round(technical*100)/100;
+  const different=Math.abs(technicalRounded-summary.totalM2)>0.000001;
+  text(ctx,"TEKNİK TOPLAM",A4_CANVAS_WIDTH-MARGIN-24,y+31,23,p.muted,750,"right");
+  text(ctx,`${formatGlassM2(technicalRounded)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+72,40,p.accent,800,"right");
+  if(different)text(ctx,`Satır yuvarlamalı hesap: ${formatGlassM2(summary.totalM2)} m²`,A4_CANVAS_WIDTH-MARGIN-24,y+99,23,p.muted,650,"right",CONTENT_WIDTH*.42);
   return y+125;
 }
 function drawNotes(ctx:CanvasRenderingContext2D,notes:string[],y:number,p:Palette){
@@ -363,9 +379,9 @@ function drawCost(ctx:CanvasRenderingContext2D,order:GlassOrder,options:GlassOrd
   text(ctx,`KDV: ${formatTl(cost.vatAmount)}`,MARGIN+20,y+79,30,p.text,650,"left",CONTENT_WIDTH*.5);
   text(ctx,formatTl(cost.payable),A4_CANVAS_WIDTH-MARGIN-20,y+76,38,p.accent,800,"right",CONTENT_WIDTH*.45);
 }
-function footer(ctx:CanvasRenderingContext2D,order:GlassOrder,index:number,count:number,p:Palette){
+function footer(ctx:CanvasRenderingContext2D,order:GlassOrder,index:number,count:number,p:Palette,preliminary:boolean){
   horizontal(ctx,A4_CANVAS_HEIGHT-80,p.line);
-  text(ctx,"Cametrik · Camcı sipariş formu",MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,600);
+  text(ctx,preliminary?"Cametrik · Ön kontrol · Kesim yapılmaz":"Cametrik · Camcı sipariş formu",MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,600);
   text(ctx,`${order.orderCode||"Sipariş"}  ·  Sayfa ${index+1}/${count}`,A4_CANVAS_WIDTH-MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,650,"right",630);
 }
 function canvasToJpegBytes(canvas:HTMLCanvasElement):Promise<Uint8Array>{
@@ -374,24 +390,25 @@ function canvasToJpegBytes(canvas:HTMLCanvasElement):Promise<Uint8Array>{
 
 export async function renderGlassOrderJpegPages(order: GlassOrder, options: GlassOrderPdfOptions = {}): Promise<JpegPdfPage[]> {
   if(typeof document==="undefined")throw new Error("Belge üretimi tarayıcıda çalışır.");
+  const preliminary=Boolean(options.forcePreliminary)||!glassOrderMeasurementsVerified(order);
   const p=palette(Boolean(options.inkSaver));
   const logo=await loadLogo(options.logoUrl||"");
   const {canvas: measureCanvas,ctx}=createPageCanvas();
   const rows=rowsFor(ctx,order);
   ctx.font=`550 27px ${FONT}`;
   const note=String(order.notes||"").trim();
-  const pages=paginate(rows,note?wrap(ctx,note,CONTENT_WIDTH-36):[],Boolean(options.includeSupplierCost));
+  const pages=paginate(rows,note?wrap(ctx,note,CONTENT_WIDTH-36):[],Boolean(options.includeSupplierCost)&&!preliminary);
   measureCanvas.width=0; measureCanvas.height=0;
   const result:JpegPdfPage[]=[];
   for(const [index,page] of pages.entries()){
-    const {canvas,ctx}=createPageCanvas();header(ctx,order,options,logo,p);
+    const {canvas,ctx}=createPageCanvas();const textRuns=captureCanvasText(ctx);header(ctx,order,options,logo,p,preliminary);
     let y=TOP;
     if(page.rows.length){y=tableHeader(ctx,y,p);for(const row of page.rows)y=drawRow(ctx,row,y,p);}
     if(page.summary)y=drawSummary(ctx,order,y,p);
     if(page.note.length)y=drawNotes(ctx,page.note,y,p);
     if(page.cost)drawCost(ctx,order,options,y,p);
-    footer(ctx,order,index,pages.length,p);
-    try { result.push({bytes:await canvasToJpegBytes(canvas),width:canvas.width,height:canvas.height}); }
+    footer(ctx,order,index,pages.length,p,preliminary);
+    try { result.push({bytes:await canvasToJpegBytes(canvas),width:canvas.width,height:canvas.height,textRuns}); }
     finally { canvas.width=0; canvas.height=0; }
   }
   return result;
@@ -437,7 +454,7 @@ export async function showGlassOrderPrintPreview(target:Window,pages:JpegPdfPage
 export async function generateGlassOrderPdf(order: GlassOrder, options: GlassOrderPdfOptions = {}): Promise<GlassOrderPdfResult> {
   const pages = await renderGlassOrderJpegPages(order, options);
   const bytes = buildPdfFromJpegPages(pages);
-  const filename = glassOrderPdfFilename(order);
+  const filename = glassOrderPdfFilename(order, Boolean(options.forcePreliminary)||!glassOrderMeasurementsVerified(order));
   const payload = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const blob = new Blob([payload], { type: "application/pdf" });
   const file = new File([blob], filename, { type: "application/pdf" });

@@ -3,6 +3,9 @@
 
 import { buildPdfFromJpegPages, downloadPdfFile, type JpegPdfPage } from "./glass-order-pdf";
 import { assertQuoteDocumentFits } from "./quote-pages";
+import { deliverPreparedFile, type PreparedDeliveryResult } from "./prepared-file-share";
+import { captureQuoteText } from "./pdf-text-layer";
+import type { OutputMode } from "./site-output";
 
 export type QuotePdfResult = {
   blob: Blob;
@@ -22,14 +25,14 @@ function canvasToJpegBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   });
 }
 
-export function quotePdfFilename(orderCode?: string | null): string {
-  const safe = String(orderCode || "TEKLIF")
+export function quotePdfFilename(orderCode?: string | null, mode: OutputMode = "customer"): string {
+  const safe = String(orderCode || (mode === "site" ? "PROJE" : "TEKLIF"))
     .normalize("NFKD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[^A-Za-z0-9._-]+/g, "_")
     .replace(/^_|_$/g, "")
-    .slice(0, 48) || "TEKLIF";
-  return `TEKLIF_${safe}.pdf`;
+    .slice(0, 48) || (mode === "site" ? "PROJE" : "TEKLIF");
+  return `${mode === "site" ? "SANTIYE_URETIM" : "TEKLIF"}_${safe}.pdf`;
 }
 
 function cssColorToRgb(value: string): string {
@@ -200,15 +203,16 @@ export async function renderQuoteJpegPages(root: ParentNode = document): Promise
       bytes: await canvasToJpegBytes(canvas),
       width: canvas.width,
       height: canvas.height,
+      textRuns: captureQuoteText(sheet, canvas.width, canvas.height),
     });
   }
   return pages;
 }
 
-export async function generateQuotePdf(orderCode?: string | null, root: ParentNode = document): Promise<QuotePdfResult> {
+export async function generateQuotePdf(orderCode?: string | null, root: ParentNode = document, mode: OutputMode = "customer"): Promise<QuotePdfResult> {
   const pages = await renderQuoteJpegPages(root);
   const bytes = buildPdfFromJpegPages(pages);
-  const filename = quotePdfFilename(orderCode);
+  const filename = quotePdfFilename(orderCode, mode);
   const payload = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   const blob = new Blob([payload], { type: "application/pdf" });
   const file = new File([blob], filename, { type: "application/pdf" });
@@ -219,20 +223,8 @@ export function shareResultFromError(error: unknown): "cancelled" | "failed" {
   return (error as { name?: string })?.name === "AbortError" ? "cancelled" : "failed";
 }
 
-export async function shareOrDownloadQuotePdf(file: File): Promise<"shared" | "downloaded" | "cancelled"> {
-  const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-  let supported = false;
-  try { supported = typeof nav.share === "function" && Boolean(nav.canShare?.({ files: [file] })); } catch { /* fallback to download */ }
-  if (supported) {
-    try {
-      await nav.share({ files: [file], title: file.name });
-      return "shared";
-    } catch (error) {
-      if (shareResultFromError(error) === "cancelled") return "cancelled";
-    }
-  }
-  downloadPdfFile(file);
-  return "downloaded";
+export function shareOrDownloadQuotePdf(file: File, forceDownload = false): Promise<PreparedDeliveryResult> {
+  return deliverPreparedFile(typeof navigator==="undefined"?null:navigator,file,file.name,downloadPdfFile,forceDownload);
 }
 
 export function printHtmlFallback(title: string, html: string) {

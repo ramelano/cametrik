@@ -14,6 +14,14 @@ import {
   glassSupplierOrderReady,
   glassOrderCanIssue,
   glassOrderReviewFingerprint,
+  glassOrderCurrentMeasurementsVerified,
+  reviewGlassLine,
+  reviewGlassDocumentLine,
+  rawGlassAreaM2,
+  normalizeGlassOrder,
+  quoteGlassSourceFingerprint,
+  glassOrderMutationProblem,
+  UNVERIFIED_GLASS_WARNING,
   quoteGlassEstimates,
   normalizeWhatsAppDigits,
   jobGlassProfit,
@@ -158,7 +166,8 @@ describe("sipariş yardımcıları", () => {
 
   it("WhatsApp özetinde ölçü ve toplam m² bulunur", () => {
     const text = formatGlassWhatsApp(sampleOrder(), prices, "Örnek Yapı");
-    expect(text).toContain("CAM SİPARİŞİ");
+    expect(text).toContain("CAM ÖLÇÜ TASLAĞI");
+    expect(text).toContain(UNVERIFIED_GLASS_WARNING);
     expect(text).toContain("2794 × 822");
     expect(text).not.toContain("Demo Müşteri");
     expect(text).toContain("4.59 m²");
@@ -309,7 +318,9 @@ describe("production measurement review", () => {
     expect(applyQuoteToGlassOrder(original,{items:[{...item,panels:0}]},{cutAllowanceMm:20},{fillLines:true}).lines).toEqual(original.lines);
   });
   it("requires a review and invalidates it for edited measurements, glass specs and order identity", () => {
-    const order = sampleOrder();
+    const draft = sampleOrder({orderStatus:"draft"});
+    const row = reviewGlassLine(draft,draft.lines[0],{widthMm:2794,heightMm:822,quantity:2,evidence:"Gerçek ölçüm 2026-12-27"},"")!;
+    const order = {...draft,lines:[row]};
     const approval = glassOrderReviewFingerprint(order);
     expect(glassOrderCanIssue(order,null)).toBe(false);
     expect(glassOrderCanIssue(order,approval)).toBe(true);
@@ -317,5 +328,65 @@ describe("production measurement review", () => {
       expect(glassOrderCanIssue({...order,lines:[{...order.lines[0],...change}]},approval)).toBe(false);
     }
     expect(glassOrderCanIssue({...order,id:"other"},approval)).toBe(false);
+  });
+});
+
+describe("actual Gio-Safe cut verification",()=>{
+  const item={widthCm:350,heightCm:280,panels:3,quantity:3,mechType:"giyotin",seriesId:"giosafe-giyotin",
+    glassType:"4+12+4",glassColor:"Şeffaf+Füme",aluminumColor:"Antrasit Gri",angleDeg:0,motorized:true,openingDirection:"Yukarı Açılır"};
+  const quote={id:"fixture-quote",items:[item]};
+  const workshop={...DEFAULT_WORKSHOP_SETTINGS,cutAllowanceMm:20};
+  function reviewed(){
+    const draft=buildGlassOrderFromQuote(quote,[],workshop);
+    const source=quoteGlassSourceFingerprint(quote,20);
+    const upper=reviewGlassLine(draft,draft.lines[0],{widthMm:3344,heightMm:852,quantity:6,evidence:"WinNice gerçek imalat fişi"} ,source)!;
+    const lower=reviewGlassLine(draft,emptyGlassLine({...draft.lines[0],id:"lower",measureReview:undefined}),{widthMm:3350,heightMm:854,quantity:3,evidence:"WinNice gerçek imalat fişi"},source)!;
+    return {...draft,lines:[upper,lower]};
+  }
+  it("keeps calibrated Winnice rows a preliminary estimate, never a final supplier order",()=>{
+    const draft=buildGlassOrderFromQuote(quote,[],workshop);
+    expect(draft.lines.map(({widthMm,heightMm,quantity,measureSource})=>[widthMm,heightMm,quantity,measureSource])).toEqual([[3344,852,6,"estimate"],[3350,854,3,"estimate"]]);
+    expect(quoteGlassEstimates([item],20)[0].cut).toMatchObject({widthMm:3460,heightMm:913});
+    expect(rawGlassAreaM2(draft.lines)).toBeCloseTo(25.677228,6);
+    expect(glassOrderCurrentMeasurementsVerified(draft,quote,20)).toBe(false);
+    expect(glassOrderCanIssue(draft,glassOrderReviewFingerprint(draft))).toBe(false);
+    expect(glassOrderMutationProblem(draft,{...draft,orderStatus:"ordered"},[])).not.toBeNull();
+    expect(reviewGlassDocumentLine(draft,draft.lines[0],quote,20)).toBeNull();
+    expect(formatGlassWhatsApp(draft,prices)).toContain(UNVERIFIED_GLASS_WARNING);
+  });
+  it("accepts independently entered actual rows with source, preserves through normalization and blocks stale source",()=>{
+    const order=reviewed();
+    expect(rawGlassAreaM2(order.lines)).toBeCloseTo(25.677228,4);
+    expect(summarizeGlassLines(order.lines).totalQty).toBe(9);
+    expect(summarizeGlassLines(order.lines).totalM2).toBe(25.67);
+    expect(glassOrderCurrentMeasurementsVerified(order,quote,20)).toBe(true);
+    expect(glassOrderCanIssue(order,glassOrderReviewFingerprint(order))).toBe(true);
+    expect(glassOrderCurrentMeasurementsVerified(normalizeGlassOrder(JSON.parse(JSON.stringify(order))),quote,20)).toBe(true);
+    expect(glassOrderCurrentMeasurementsVerified(order,{...quote,items:[{...item,widthCm:351}]},20)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified(order,{...quote,items:[{...item,glassType:"8mm"}]},20)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified(order,quote,21)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified(order,undefined,20)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified({...order,lines:order.lines.slice(0,1)},quote,20)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified({...order,lines:[{...order.lines[0],holeNote:"Delik Ø12"},order.lines[1]]},quote,20)).toBe(false);
+    expect(glassOrderCurrentMeasurementsVerified(duplicateGlassOrder(order,[]),quote,20)).toBe(false);
+    expect(formatGlassWhatsApp(order,prices)).toContain("CAM SİPARİŞİ");
+  });
+  it("preserves unverified historical orders and rejects source-less manual confirmation",()=>{
+    const draft=buildGlassOrderFromQuote(quote,[],workshop);
+    expect(reviewGlassLine(draft,draft.lines[0],{widthMm:3460,heightMm:913,quantity:9,evidence:""},"")).toBeNull();
+    expect(reviewGlassLine(draft,draft.lines[0],{widthMm:3460,heightMm:913,quantity:9,evidence:"Gerçek belge"},"")).toBeNull();
+    const historic=sampleOrder();
+    expect(glassOrderMutationProblem(historic,{...historic,orderStatus:"received"},[])).toBeNull();
+    expect(normalizeGlassOrder(historic).lines[0]).not.toHaveProperty("measureReview");
+  });
+  it("permits only an exact selected document's unchanged row after explicit row comparison",()=>{
+    const refQuote={id:"ref",items:[{...item,widthCm:325,heightCm:250,glassReferenceId:"giosafe-3250x2500-3-4+12+4-v1"}]};
+    const order=buildGlassOrderFromQuote(refQuote,[],workshop);
+    expect(order.lines[0].measureSource).toBe("document");
+    expect(glassOrderCurrentMeasurementsVerified(order,refQuote,20)).toBe(false);
+    const rows=order.lines.map(row=>reviewGlassDocumentLine(order,row,refQuote,20)!);
+    expect(rows.every(Boolean)).toBe(true);
+    expect(glassOrderCurrentMeasurementsVerified({...order,lines:rows},refQuote,20)).toBe(true);
+    expect(reviewGlassDocumentLine(order,{...order.lines[0],widthMm:3095},refQuote,20)).toBeNull();
   });
 });
