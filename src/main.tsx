@@ -75,7 +75,7 @@ class ErrorBoundary extends React.Component<React.PropsWithChildren, ErrorBounda
       return (
         <main role="alert" aria-live="assertive" style={{ minHeight: "100vh", background: "#070b14", color: "#f8fafc", padding: "24px", fontFamily: "system-ui, sans-serif" }}>
           <section style={{ maxWidth: 900, margin: "8vh auto", border: "1px solid #f59e0b", borderRadius: 16, background: "#111827", padding: 24, boxShadow: "0 20px 60px #0008" }}>
-            <h1 style={{ margin: "0 0 12px", color: "#fbbf24", fontSize: 22 }}>MARH-LAB görüntülenirken bir hata oluştu</h1>
+            <h1 style={{ margin: "0 0 12px", color: "#fbbf24", fontSize: 22 }}>Cametrik görüntülenirken bir hata oluştu</h1>
             <p style={{ margin: "0 0 16px", color: "#cbd5e1" }}>Hata gizlenmedi. Sayfayı yeniden yükleyebilir veya hata ayrıntılarını destek ekibinizle paylaşabilirsiniz.</p>
             <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "35vh", overflow: "auto", borderRadius: 10, background: "#020617", padding: 16, color: "#fecaca", fontSize: 13 }}>
               {error.name}: {error.message}{error.stack ? `\n\n${error.stack}` : ""}
@@ -115,6 +115,6 @@ if (rootElement) {
   errorBox.setAttribute("role", "alert");
   errorBox.setAttribute("aria-live", "assertive");
   errorBox.style.cssText = "margin:24px;padding:24px;border:1px solid #f59e0b;border-radius:16px;background:#111827;color:#f8fafc;font:16px system-ui,sans-serif";
-  errorBox.innerHTML = "<h1 style='color:#fbbf24'>MARH-LAB başlatılamadı</h1><p>HTML içinde uygulamanın <code>#root</code> kök elemanı bulunamadı. Sayfayı yenileyin; sorun sürerse destek ekibinize bildirin.</p>";
+  errorBox.innerHTML = "<h1 style='color:#fbbf24'>Cametrik başlatılamadı</h1><p>HTML içinde uygulamanın <code>#root</code> kök elemanı bulunamadı. Sayfayı yenileyin; sorun sürerse destek ekibinize bildirin.</p>";
   document.body.appendChild(errorBox);
 }

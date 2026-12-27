@@ -46,7 +46,7 @@ export function containsPriceLeak(text: string): boolean {
 export function formatSiteQuoteWhatsApp(quote: SiteQuote, companyName: string): string {
   const items = Array.isArray(quote.items) ? quote.items : [];
   const lines = [
-    `*${companyName || "MARH-LAB"} — ŞANTİYE / ÜRETİM ÇIKTISI (${String(quote.orderCode || "")})*`,
+    `*${companyName || "Cametrik"} — ŞANTİYE / ÜRETİM ÇIKTISI (${String(quote.orderCode || "")})*`,
     `Müşteri: ${String(quote.customerName || "-")}`,
     `Telefon: ${String(quote.customerPhone || "-")}`,
     `Adres: ${String(quote.customerAddress || "-")}`,

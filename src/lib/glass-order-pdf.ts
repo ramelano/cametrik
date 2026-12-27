@@ -274,9 +274,9 @@ function header(ctx: CanvasRenderingContext2D, order: GlassOrder, options: Glass
   text(ctx,"CAMCI NÜSHASI · TÜM ÖLÇÜLER mm",MARGIN+32,153,26,p.muted,700);
   const logoX=A4_CANVAS_WIDTH-MARGIN-119;
   if(logo){const scale=Math.min(116/logo.naturalWidth,116/logo.naturalHeight);const w=logo.naturalWidth*scale,h=logo.naturalHeight*scale;ctx.drawImage(logo,logoX+(116-w)/2,52+(116-h)/2,w,h);}
-  else {box(ctx,logoX,52,116,116,p.soft,p.line);text(ctx,firmInitials(options.companyName||"MARH-LAB"),logoX+58,125,40,p.accent,800,"center");}
+  else {box(ctx,logoX,52,116,116,p.soft,p.line);text(ctx,firmInitials(options.companyName||"Cametrik"),logoX+58,125,40,p.accent,800,"center");}
   horizontal(ctx,188,p.line);
-  text(ctx,options.companyName || "MARH-LAB Software",MARGIN,230,34,p.text,800,"left",740);
+  text(ctx,options.companyName || "Cametrik",MARGIN,230,34,p.text,800,"left",740);
   const contact=[options.contactName,options.companyPhone,options.companyEmail].filter(Boolean).join("  ·  ");
   text(ctx,contact||"Siparişi veren firma",MARGIN,266,24,p.muted,500,"left",740);
   text(ctx,"SİPARİŞ KODU",A4_CANVAS_WIDTH-MARGIN,217,23,p.muted,700,"right");
@@ -365,7 +365,7 @@ function drawCost(ctx:CanvasRenderingContext2D,order:GlassOrder,options:GlassOrd
 }
 function footer(ctx:CanvasRenderingContext2D,order:GlassOrder,index:number,count:number,p:Palette){
   horizontal(ctx,A4_CANVAS_HEIGHT-80,p.line);
-  text(ctx,"MARH-LAB · Camcı sipariş formu",MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,600);
+  text(ctx,"Cametrik · Camcı sipariş formu",MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,600);
   text(ctx,`${order.orderCode||"Sipariş"}  ·  Sayfa ${index+1}/${count}`,A4_CANVAS_WIDTH-MARGIN,A4_CANVAS_HEIGHT-43,23,p.muted,650,"right",630);
 }
 function canvasToJpegBytes(canvas:HTMLCanvasElement):Promise<Uint8Array>{

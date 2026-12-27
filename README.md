@@ -1,6 +1,6 @@
-# MARH-LAB — Cam Balkon Teklif, Müşteri & Muhasebe
+# Cametrik — Cam Balkon Teklif, Müşteri & Muhasebe
 
-Cam balkon firmaları için teklif hazırlama (ISO teknik çizim, A4 PDF), müşteri arşivi ve genel muhasebe uygulaması. Vite + React, GitHub Pages'te yayınlanır: https://ramelano.github.io/marh-lab/
+MARH-LAB tarafından geliştirilen Cametrik, cam balkon firmaları için teklif hazırlama (ISO teknik çizim, A4 PDF), müşteri arşivi ve genel muhasebe uygulaması. Vite + React, GitHub Pages'te yayınlanır: https://ramelano.github.io/cametrik/
 
 ## Geliştirme
 

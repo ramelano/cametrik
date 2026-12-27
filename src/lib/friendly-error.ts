@@ -11,7 +11,7 @@ export function friendlyErrorMessage(raw: unknown) {
   if (text.includes("pgrst205") || text.includes("42p01") || text.includes("tablo") || text.includes("does not exist")) {
     return "Bulut kurulumu tamamlanmamış görünüyor. Kayıtlarınız bu cihazda saklanıyor.";
   }
-  if (text.includes("yedek")) return "Yedek dosyası okunamadı. Dosyanın MARH-LAB yedeği olduğundan emin olun.";
+  if (text.includes("yedek")) return "Yedek dosyası okunamadı. Dosyanın Cametrik veya önceki MARH-LAB yedeği olduğundan emin olun.";
   if (text.includes("oturum") || text.includes("session")) return "Oturum süresi doldu. Lütfen yeniden giriş yapın.";
   return "Bir şeyler ters gitti, ancak kayıtlarınız bu cihazda korunuyor.";
 }

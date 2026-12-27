@@ -89,7 +89,7 @@ describe("demo request", () => {
     expect(validateDemoRequest({ name: "Ali", phone: "+90 (555) 123-4567", company: "Cam", kvkk: true }).phone).toBeUndefined();
   });
   it("builds the WhatsApp follow-up and status labels", () => {
-    expect(demoWhatsappText({ name: " Ali ", company: "Cam", note: "" })).toBe("Merhaba, MARH-LAB için demo talebi gönderdim.\nAd soyad: Ali\nFirma: Cam");
+    expect(demoWhatsappText({ name: " Ali ", company: "Cam", note: "" })).toBe("Merhaba, Cametrik için demo talebi gönderdim.\nAd soyad: Ali\nFirma: Cam");
     expect(DEMO_STATUS_LABELS).toMatchObject({ new: "Yeni", contacted: "Görüşüldü", converted: "Firma açıldı", dropped: "Vazgeçti" });
   });
 });

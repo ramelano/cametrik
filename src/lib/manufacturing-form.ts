@@ -44,7 +44,7 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
     const band=(title:string,y:number)=>{rect(M,y,R-M,50,soft);txt(title,M+18,y+25,28,teal,800,R-M-36);};
     const {item,cut,copies}=page;
     rect(0,0,W,H,"#ffffff");rect(M,46,R-M,135,light);rect(M,46,8,135,"#8bb7a8");
-    txt(companyName||"MARH-LAB",M+24,80,38,ink,750,790);txt("İMALAT FORMU",R-22,83,42,teal,800,580,"right");
+    txt(companyName||"Cametrik",M+24,80,38,ink,750,790);txt("İMALAT FORMU",R-22,83,42,teal,800,580,"right");
     txt("ATÖLYE NÜSHASI · FİYATSIZ · KESİM KONTROL FİŞİ",M+24,141,24,muted,650,970);
     txt([quote.orderCode||"Proje",quote.date].filter(Boolean).join(" · "),R-22,141,28,ink,700,500,"right");
     rect(M,199,R-M,81,page.reference?"#e6f0ec":"#fff0df");
@@ -149,7 +149,7 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
       txt("ATÖLYE NOTLARI / KATALOG VE İŞLEME DETAYI",M,fy+237,24,teal,750,R-M);
       for(let y=fy+285;y<H-95;y+=60)rule(y);
     }
-    rule(H-76);txt("MARH-LAB · Atölye kontrol formu",M,H-42,23,muted,650);txt(`Sayfa ${pageNo+1}/${pages.length}`,R,H-42,23,muted,650,250,"right");
+    rule(H-76);txt("Cametrik · Atölye kontrol formu",M,H-42,23,muted,650);txt(`Sayfa ${pageNo+1}/${pages.length}`,R,H-42,23,muted,650,250,"right");
     const bytes=await new Promise<Uint8Array>((resolve,reject)=>canvas.toBlob(async blob=>{try{if(!blob)throw new Error("Sayfa oluşturulamadı.");resolve(new Uint8Array(await blob.arrayBuffer()));}catch(error){reject(error);}},"image/jpeg",.94));
     output.push({bytes,width:W,height:H});
   }

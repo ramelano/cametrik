@@ -5,8 +5,11 @@
 const env = (import.meta as any).env || {};
 
 /** Neutral product brand used on the landing and login screens. */
+export const DEVELOPER_BRAND = "MARH-LAB";
+
 export const PRODUCT_BRAND = {
-  name: String(env.VITE_PRODUCT_NAME || "MARH-LAB").trim() || "MARH-LAB",
+  name: String(env.VITE_PRODUCT_NAME || "Cametrik").trim() || "Cametrik",
+  mark: "CM",
   tagline: "Cam balkon firmaları için teklif, CAD ve muhasebe",
   accent: "#0a84ff",
   /** Sales / onboarding WhatsApp number (international format, digits only). */

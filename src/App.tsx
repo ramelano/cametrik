@@ -291,7 +291,7 @@ const SHOWCASE_SYSTEMS = [
     mechanismNote: "L ve U tipi balkonlarda köşe dönüş profili ile kesintisiz panoramik açılım",
     heroTitle: "L ve U Tipi Açılı Balkonlarda Profesyonel Mühendislik Sunumu",
     heroDescription:
-      "Köşe dönüş açılarını girin; MARH-LAB iki cepheyi yan yana köşe profiliyle çizsin, müşterinize güven veren kurumsal teklif formunu tek sayfada hazırlasın.",
+      "Köşe dönüş açılarını girin; Cametrik iki cepheyi yan yana köşe profiliyle çizsin, müşterinize güven veren kurumsal teklif formunu tek sayfada hazırlasın.",
     badges: ["L & U Balkon Desteği", "Tek Sayfa A4 PDF", "Firma Logo & Filigran"],
   },
 ];
@@ -584,7 +584,7 @@ function ShowcaseSystemAnimation({ systemId, openness }) {
         letterSpacing="2.2"
         fill="#f59e0b"
       >
-        MARH-LAB • GERÇEK ZAMANLI CAM BALKON SİMÜLASYONU
+        CAMETRİK • GERÇEK ZAMANLI CAM BALKON SİMÜLASYONU
       </text>
 
       {/* Dış Alüminyum Ana Kasa Çerçevesi */}
@@ -2080,8 +2080,14 @@ export default function App() {
   const [adminAuditError, setAdminAuditError] = useState("");
   const [siteAnalyticsRange, setSiteAnalyticsRange] = useState<SiteAnalyticsRange>({ days: 7 });
   const [adminBrandSettings, setAdminBrandSettings] = useState<AdminBrandSettings>(() => {
-    try { return { displayName: "MARH-LAB Admin", title: "MARH-LAB", subtitle: "CONTROL TOWER", logoUrl: "", ...JSON.parse(localStorage.getItem("marhlab.admin.brand.v1") || "{}") }; }
-    catch { return { displayName: "MARH-LAB Admin", title: "MARH-LAB", subtitle: "CONTROL TOWER", logoUrl: "" }; }
+    const defaults = { displayName: "Cametrik Admin", title: PRODUCT_BRAND.name, subtitle: "CONTROL TOWER", logoUrl: "" };
+    try {
+      const saved = JSON.parse(localStorage.getItem("marhlab.admin.brand.v1") || "{}");
+      const migrated = { ...defaults, ...saved };
+      if (migrated.title === "MARH-LAB") migrated.title = defaults.title;
+      if (migrated.displayName === "MARH-LAB Admin") migrated.displayName = defaults.displayName;
+      return migrated;
+    } catch { return defaults; }
   });
   useEffect(() => { try { localStorage.setItem("marhlab.admin.brand.v1", JSON.stringify(adminBrandSettings)); } catch { showToast("Marka ayarları bu tarayıcıda saklanamadı."); } }, [adminBrandSettings]);
   // Admin and member surfaces are always opaque. Old device-local wallpaper
@@ -3871,7 +3877,7 @@ export default function App() {
               </button>
               <nav ref={memberRailRef} className="member-mobile-dock-panel lg-refract" aria-label="Üye çalışma alanı modülleri" id="member-workspace-nav" inert={!memberDesktopNav.isDesktop && !mobileMemberMenuOpen}>
                 <div className="member-sidebar-heading">
-                  <div className="member-sidebar-brand"><span className="member-sidebar-mark" aria-hidden="true">ML</span><div className="member-sidebar-copy"><span>MARH-LAB</span><strong>Çalışma Alanı</strong></div></div>
+                  <div className="member-sidebar-brand"><span className="member-sidebar-mark" aria-hidden="true">{PRODUCT_BRAND.mark}</span><div className="member-sidebar-copy"><span>{PRODUCT_BRAND.name}</span><strong>Çalışma Alanı</strong></div></div>
                   <button type="button" className="member-sidebar-close" onClick={() => memberDesktopNav.isDesktop ? memberDesktopNav.toggle() : closeOverlay()} aria-label={memberDesktopNav.isDesktop ? (memberDesktopNav.collapsed ? "Menüyü genişlet" : "İkon rayına dön") : "Menüyü kapat"} title={memberDesktopNav.collapsed ? undefined : memberDesktopNav.isDesktop ? "İkon rayına dön" : "Menüyü kapat"} data-rail-tooltip={memberDesktopNav.collapsed ? "Menüyü genişlet" : undefined} aria-expanded={memberDesktopNav.isDesktop ? !memberDesktopNav.collapsed : undefined} aria-controls="member-workspace-nav">{memberDesktopNav.isDesktop ? (memberDesktopNav.collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />) : <X className="w-5 h-5" />}</button>
                 </div>
 
@@ -4752,7 +4758,7 @@ export default function App() {
             {memberTab === "glass" && (
               <Suspense fallback={<div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-10 text-sm text-slate-400">Cam siparişi yükleniyor…</div>}>
                 <GlassOrderModule
-                  companyName={firmSettings.companyName || "MARH-LAB Software"}
+                  companyName={firmSettings.companyName || "Cametrik"}
                   companyEmail={firmSettings.email || ""}
                   companyPhone={firmSettings.phone || ""}
                   contactName={firmSettings.ownerName || ""}
@@ -5316,7 +5322,7 @@ export default function App() {
             <div className="max-w-[1440px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-400">
               <span>{firmSettings.companyName} • Teklif, Müşteri &amp; Muhasebe</span>
               <span className="font-semibold text-slate-300">
-                MARH-LAB ile hazırlanmıştır
+                Cametrik ile hazırlandı · MARH-LAB tarafından geliştirildi
               </span>
             </div>
           </footer>
@@ -5424,7 +5430,7 @@ export default function App() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="lg-mark w-9 h-9 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center text-xs overflow-hidden">
-                  {adminBrandSettings.logoUrl ? <img src={adminBrandSettings.logoUrl} alt="" className="w-full h-full object-contain bg-white p-1" /> : firmInitials(PRODUCT_BRAND.name.replace(/-/g, " "))}
+                  {adminBrandSettings.logoUrl ? <img src={adminBrandSettings.logoUrl} alt="" className="w-full h-full object-contain bg-white p-1" /> : PRODUCT_BRAND.mark}
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white">Firma Girişi</h3>
@@ -5476,7 +5482,7 @@ export default function App() {
                 <button type="button" className="cf-text-link" onClick={() => setLoginPasswordVisible(v => !v)}>{loginPasswordVisible ? "Şifreyi gizle" : "Şifreyi göster"}</button>
                 <button type="button" className="cf-text-link" onClick={() => setLoginHelp(v => !v)}>Şifremi unuttum</button>
               </div>
-              {loginHelp && <div className="cf-login-help" role="status"><strong>Hesap erişim desteği</strong><p>Firma hesapları yönetici tarafından doğrulanarak yenilenir. Şifrenizi paylaşmadan firma adınızı ve kullanıcı adınızı destek ekibine iletin.</p><a href={salesWhatsAppUrl("Merhaba, MARH-LAB firma hesabımın erişim bilgilerini güvenli şekilde yenilemek istiyorum.")} target="_blank" rel="noreferrer">WhatsApp destek</a><a href={`mailto:${LEGAL_DEFAULTS.contact_email}?subject=MARH-LAB%20hesap%20eri%C5%9Fim%20deste%C4%9Fi`}>E-posta</a></div>}
+              {loginHelp && <div className="cf-login-help" role="status"><strong>Hesap erişim desteği</strong><p>Firma hesapları yönetici tarafından doğrulanarak yenilenir. Şifrenizi paylaşmadan firma adınızı ve kullanıcı adınızı destek ekibine iletin.</p><a href={salesWhatsAppUrl("Merhaba, Cametrik firma hesabımın erişim bilgilerini güvenli şekilde yenilemek istiyorum.")} target="_blank" rel="noreferrer">WhatsApp destek</a><a href={`mailto:${LEGAL_DEFAULTS.contact_email}?subject=Cametrik%20hesap%20eri%C5%9Fim%20deste%C4%9Fi`}>E-posta</a></div>}
               <label className="flex items-center gap-2 text-xs text-slate-300">
                 <input
                   id="login-remember"
@@ -5854,7 +5860,7 @@ export default function App() {
                   )}
 
                   <div className="mt-auto flex justify-between items-center text-[8.5px] text-slate-400">
-                    <span>{firmSettings.companyName} • MARH-LAB Cam Balkon Yazılımı</span>
+                    <span>{firmSettings.companyName} • Cametrik Cam Balkon Yazılımı</span>
                     <span>Sayfa 1 / {pdfIncludePage2 ? "2" : "1"}</span>
                   </div>
                 </div>
@@ -5915,7 +5921,7 @@ export default function App() {
                     </div>
                     <div className="p-3">
                       <div className="font-bold text-slate-500">CAD MOTORU</div>
-                      <div className="font-black text-xs text-slate-950 mt-0.5">MARH-LAB CAD</div>
+                      <div className="font-black text-xs text-slate-950 mt-0.5">Cametrik CAD</div>
                       <div className="text-slate-600 mt-0.5">Engineered by ramelano</div>
                     </div>
                   </div>

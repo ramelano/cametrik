@@ -136,6 +136,6 @@ export function auditFirmName(item: { tenant_id?: string | null; record_id?: str
 
 /** Yeni firma için WhatsApp ile gönderilebilecek giriş bilgisi mesajı. */
 export function credentialsMessage(input: { companyName: string; username: string; password: string; appUrl: string }) {
-  return "Merhaba " + input.companyName + ",\n\nMARH-LAB cam balkon teklif uygulaması hesabınız hazır.\n\nGiriş adresi: " + input.appUrl +
+  return "Merhaba " + input.companyName + ",\n\nCametrik cam balkon teklif uygulaması hesabınız hazır.\n\nGiriş adresi: " + input.appUrl +
     "\nKullanıcı adı: " + input.username + "\nŞifre: " + input.password + "\n\nİlk girişte firma bilgilerinizi tamamlayabilirsiniz. İyi çalışmalar!";
 }
