@@ -141,7 +141,7 @@ function getAdminAuditTokenExpiry(token: string) {
   } catch { return null; }
 }
 
-function clearAdminAuditSession() {
+export function clearAdminAuditSession() {
   if (typeof window === "undefined") return;
   try { window.sessionStorage.removeItem(ADMIN_AUDIT_SESSION_KEY); } catch { /* storage kapalı olabilir */ }
   window.dispatchEvent(new CustomEvent(ADMIN_AUDIT_SESSION_EVENT, { detail: { available: false } }));

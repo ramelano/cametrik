@@ -1,4 +1,7 @@
 import { noticeTone, type NoticeTone } from "./lib/notifications";
+import { clearIdleActivity, idleStorage, memberIdleIdentity, startIdleActivity, type IdleRole } from "./lib/idle-session";
+import { useIdleSession, type IdleEndReason } from "./lib/use-idle-session";
+import IdleSessionWarning from "./components/IdleSessionWarning";
 import { linkedGlassFinanceEntries, glassPaymentAccountId } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
 import { matchingDocumentReference, selectedDocumentReference, documentStockMm, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
@@ -111,7 +114,7 @@ import {
   fetchTenantSnapshotAsAdmin,
   setAdminTenantPassword,
   rememberSyncedTenantRows,
-  hasAdminAuditSession,
+  hasAdminAuditSession, clearAdminAuditSession,
   readQueuedRows,
   reportCloudAuthFailure,
   subscribeToAuthRequired,
@@ -1763,6 +1766,9 @@ function EmptyState({ icon: Icon, title, text, actionLabel, onAction, compact = 
 
 export default function App() {
   const [viewMode, setViewMode] = useState("landing");
+  // Capture the identity this tab opened with. A different login in another
+  // tab must close this view, not silently switch its active customer.
+  const memberIdleIdentityRef = useRef(memberIdleIdentity(readAppSession()));
   const [landingTheme, setLandingTheme] = useState<"dark" | "light">("dark");
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -1997,6 +2003,7 @@ export default function App() {
   const [draftAvailable, setDraftAvailable] = useState<QuoteDraft | null>(null);
   const [draftStatus, setDraftStatus] = useState<"idle" | "saved" | "failed">("idle");
   const draftOwnerRef = useRef("");
+  const memoryDraftsRef = useRef(new Map<string, QuoteDraft>());
   const [draftReadyFor, setDraftReadyFor] = useState("");
   const draftResumeRef = useRef(false);
   const [revisionDialog, setRevisionDialog] = useState<any>(null);
@@ -2528,7 +2535,9 @@ export default function App() {
     setDraftReadyFor(draftUsername);
     draftResumeRef.current = false;
     clearDraftFields();
-    const stored = readQuoteDraft(localStorage, draftUsername);
+    const saved = readQuoteDraft(localStorage, draftUsername);
+    const memory = memoryDraftsRef.current.get(draftUsername);
+    const stored = memory && (!saved || memory.savedAt >= saved.savedAt) ? memory : saved;
     setDraftAvailable(stored);
     setDraftStatus(stored ? "saved" : "idle");
     // Direct links to the studio resume the local draft automatically.
@@ -2551,7 +2560,12 @@ export default function App() {
   }, [memberTab, draftReadyFor, draftAvailable]);
   const persistDraft = () => {
     if (!draftUsername || draftReadyFor !== draftUsername || draftOwnerRef.current !== draftUsername || (!draftResumeRef.current && draftAvailable) || !draftIsDirty) return true;
-    const ok = saveQuoteDraft(localStorage, draftUsername, draftValues);
+    const savedAt = new Date().toISOString();
+    const ok = saveQuoteDraft(localStorage, draftUsername, draftValues, savedAt);
+    // Lock even if disk storage is full. Keep the unsaved quote in this tab,
+    // accessible only after the same firm's next authenticated login.
+    if (ok) memoryDraftsRef.current.delete(draftUsername);
+    else memoryDraftsRef.current.set(draftUsername, { version: 1, username: draftUsername, savedAt, values: draftValues });
     setDraftStatus(ok ? "saved" : "failed");
     return ok;
   };
@@ -2566,7 +2580,7 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", warn);
   }, [draftUsername, draftIsDirty, memberTab, draftStatus]);
   const discardStoredDraft = () => {
-    if (draftUsername) removeQuoteDraft(localStorage, draftUsername);
+    if (draftUsername) { removeQuoteDraft(localStorage, draftUsername); memoryDraftsRef.current.delete(draftUsername); }
     setDraftAvailable(null); setDraftStatus("idle"); draftResumeRef.current = true;
     draftBaselineRef.current = null;
   };
@@ -2781,7 +2795,9 @@ export default function App() {
 
   // Route gate: member pages need a signed-in firm, admin pages an admin session.
   useEffect(() => {
-    if (!routeAllowed(viewMode, { tenantSession: readAppSession(), adminSession: hasAdminAuditSession(), supportSession: Boolean(adminSupportFirm) })) {
+    const marker = readAppSession();
+    const wrongTabSession = viewMode === "member" && !adminSupportFirm && memberIdleIdentity(marker) !== memberIdleIdentityRef.current;
+    if (wrongTabSession || !routeAllowed(viewMode, { tenantSession: marker, adminSession: hasAdminAuditSession(), supportSession: Boolean(adminSupportFirm) })) {
       navigateRoute({ viewMode: "landing", adminDrawer: false, overlay: "login" });
       return;
     }
@@ -2846,6 +2862,7 @@ export default function App() {
     if (u === "marhlab-admin") {
       const adminSession = supabase ? await createAdminAuditSession(u, p) : null;
       if (adminSession) {
+        startIdleActivity("admin", "admin");
         writeRememberedUsername(u, rememberLogin);
         setLoginError("");
         setAdminCloudReady(false);
@@ -2897,7 +2914,9 @@ export default function App() {
     if (firm) {
       const normalized = u.toLowerCase();
       writeRememberedUsername(normalized, rememberLogin);
-      writeAppSession(normalized, via);
+      const session = writeAppSession(normalized, via);
+      memberIdleIdentityRef.current = memberIdleIdentity(session);
+      startIdleActivity("member", memberIdleIdentityRef.current);
       setAdminSupportFirm(null);
       setActiveTenantUsername(normalized);
       setCloudTenantId("");
@@ -2930,6 +2949,62 @@ export default function App() {
     setLoginError("Kullanıcı adı veya şifre hatalı.");
     if (supabase && u) void Promise.resolve(reportLoginFailed(u)).catch(() => undefined);
   };
+
+  // Close the same session on manual or inactivity logout. Do not auto-submit
+  // financial or other partially completed forms. The quote draft is separate
+  // from saved records and must be preserved before clearing a member marker.
+  const idleRole: IdleRole | null = viewMode === "admin" || (viewMode === "member" && adminSupportFirm) ? "admin" : viewMode === "member" ? "member" : null;
+  const idleIdentity = idleRole === "admin" ? "admin" : idleRole === "member" ? memberIdleIdentityRef.current : "";
+  const idleSessionCurrent = () => idleRole === "admin" ? hasAdminAuditSession()
+    : idleRole === "member" && Boolean(idleIdentity) && memberIdleIdentity(readAppSession()) === idleIdentity;
+
+  const finishWorkspaceSession = (reason: IdleEndReason | "manual") => {
+    if (!idleRole) return;
+    const current = idleSessionCurrent();
+    const automatic = reason !== "manual";
+    const member = idleRole === "member";
+    let draftSaveFailed = false;
+    if (member) {
+      if (current && (memberTab === "studio" || draftStatus === "saved" || draftStatus === "failed")) draftSaveFailed = !persistDraft();
+      else if (draftStatus === "failed") draftSaveFailed = true;
+      if (current) {
+        // Start audit recording while credentials still exist, but never wait
+        // indefinitely for audit delivery to end the local Auth session.
+        void Promise.resolve(recordMemberEvent("logout")).catch(() => undefined);
+        clearAppSession();
+        clearIdleActivity(idleStorage("member"), "member", idleIdentity);
+        setLoginBusy(true);
+        void signOutTenant().finally(() => setLoginBusy(false));
+      }
+      memberIdleIdentityRef.current = "";
+      loginEventSentRef.current = false; setMemberGate({ status: "idle" });
+      setMemberNotices([]);
+      clearDraftFields();
+    } else if (current) {
+      void recordAdminAudit({ actor: "marhlab-admin", action: "logout", module: "authentication", details: automatic ? "Yönetici oturumu hareketsizlik nedeniyle kapatıldı." : "Yönetici oturumu kapatıldı." });
+      clearAdminAuditSession();
+      clearIdleActivity(idleStorage("admin"), "admin", idleIdentity);
+      setAdminAuditConfigured(false); setAdminCloudReady(false);
+    }
+    if (!member && viewMode === "member") clearDraftFields();
+    setAdminSupportFirm(null); setTenantCloudReady(false); setBootLoading(false);
+    setConfirmDialog(null); setRevisionDialog(null); setMoneyIntent(null);
+    setEditingCustomerId(""); setCustomerEditForm({ name: "", phone: "", address: "" });
+    setNewCustomerOpen(false); setNewCustomerForm({ name: "", phone: "", address: "" }); setNewCustomerError(""); setCustomerDropdownOpen(false);
+    setStatementKey(""); setGlassFocusOrderId(null); setCustomerSearch(""); setQuoteSearch("");
+    setFinanceAmount(""); setFinanceKind("income"); setFinanceDescription(""); setFinanceQuoteCode("");
+    setLedgerAmount(""); setLedgerKind("expense"); setLedgerDescription(""); setLedgerCustomerName(""); setLedgerDueDate("");
+    closeToast();
+    setPreparedPdf(null); setLoginPasswordVisible(false); setLoginHelp(false);
+    const remembered = readRememberedUsername();
+    setLoginUser(remembered); setRememberLogin(Boolean(remembered)); setLoginPass("");
+    const message = reason === "session-changed" ? "Oturum başka bir sekmede kapatıldı veya süresi doldu. Lütfen tekrar giriş yapın."
+      : automatic ? "Güvenliğiniz için hareketsiz oturum kapatıldı. Lütfen tekrar giriş yapın." : "";
+    const failure = draftSaveFailed ? " Taslak cihaz depolamasına yazılamadı; bu sekmeyi kapatmadan aynı hesapla tekrar giriş yapın." : "";
+    setLoginError(message + failure);
+    navigateRoute({ viewMode: "landing", memberTab: "home", adminSection: "overview", adminDrawer: false, overlay: automatic || draftSaveFailed ? "login" : null });
+  };
+  const idleSession = useIdleSession(idleRole, idleIdentity, idleSessionCurrent, finishWorkspaceSession);
 
   const resetForNewQuote = (prefillCustomer = null) => {
     const start = () => {
@@ -3450,6 +3525,7 @@ export default function App() {
 
   return (
     <div data-lg-view={viewMode} data-design-accent={activeAccent.toLowerCase() === PRODUCT_BRAND.accent.toLowerCase() ? "default" : "custom"} className={`lg-root ${uiTheme === "light" ? "lg-light" : "lg-dark"} app-ui-shell app-ui-mode-${adminUiSettings.mode} app-ui-density-${adminUiSettings.density} app-ui-contrast-${adminUiSettings.contrast} min-h-screen text-slate-100 font-sans selection:bg-amber-500/30 selection:text-amber-200 flex flex-col`} style={{ "--app-radius": adminUiSettings.radius === "compact" ? "10px" : adminUiSettings.radius === "soft" ? "22px" : "15px", ...brandCssVars(activeAccent) } as React.CSSProperties}>
+      {idleRole && idleSession.warningSeconds !== null && <IdleSessionWarning seconds={idleSession.warningSeconds} member={idleRole === "member"} onResume={idleSession.resume} onSignOut={idleSession.signOut} />}
       {runtimeNotice && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-amber-500/60 bg-amber-950/80 p-4 text-amber-100 shadow-xl" role="alert" aria-live="assertive"><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="font-bold">Bir sorun oluştu</div><p className="mt-1 text-sm">{friendlyErrorMessage(runtimeNotice)}</p><details className="mt-2 text-xs text-amber-200/80"><summary className="cursor-pointer select-none">Ayrıntı</summary><p className="mt-1 whitespace-pre-wrap break-words font-mono">{runtimeNotice}</p></details></div><button type="button" className="rounded-lg px-2 py-1 text-amber-100 hover:bg-amber-900" aria-label="Uyarıyı kapat" onClick={() => setRuntimeNotice("")}>Kapat</button></div></div>}
       {newBuildReady && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-sky-500/50 bg-sky-950/80 p-3 text-sky-100 shadow-xl" role="status"><div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs">Uygulamanın yeni sürümü yayında. Kayıtlarınız korunur; sekmeye geri döndüğünüzde sayfa otomatik yenilenir.</p><button type="button" onClick={() => reloadForBuild(pendingBuildRef.current)} className="rounded-lg bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950">Şimdi yenile</button></div></div>}
       {(viewMode === "member" || viewMode === "admin") && (queueStatus.failed > 0 || queueStatus.failing > 0) && <div className="no-print mx-auto mt-3 w-[min(96%,1000px)] rounded-xl border border-rose-500/50 bg-rose-950/80 p-4 text-rose-100 shadow-xl" role="alert"><div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><div className="font-bold">{queueStatus.failed + queueStatus.failing} değişiklik kaydedilemedi</div><p className="mt-1 text-xs text-rose-200/90">Kayıtlarınız bu cihazda güvende. Bağlantı gelince otomatik yeniden denenir; isterseniz şimdi tekrar deneyin.</p>{queueStatus.lastError && <details className="mt-1 text-xs text-rose-200/70"><summary className="cursor-pointer select-none">Ayrıntı</summary><p className="mt-1 break-words font-mono">{queueStatus.lastError}</p></details>}</div><button type="button" disabled={queueRetrying} onClick={async () => { setQueueRetrying(true); try { const ok = await retryFailedCloudJobs(); showToast(ok ? "Bekleyen değişiklikler buluta kaydedildi." : "Bazı değişiklikler hâlâ kaydedilemedi; daha sonra yeniden denenecek."); } finally { setQueueRetrying(false); } }} className="rounded-lg bg-rose-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">{queueRetrying ? "Deneniyor…" : "Tekrar dene"}</button></div></div>}
@@ -3578,7 +3654,7 @@ export default function App() {
       {demoDialogOpen && <DemoRequestDialog onClose={() => setDemoDialogOpen(false)} />}
       {legalDoc && <LegalPage doc={legalDoc} onClose={closeLegal} />}
       {viewMode !== "admin" && <CookieBanner />}
-      {logoutDialogOpen && <div className="no-print fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center"><LogOut className="w-5 h-5" /></div><div><h3 className="text-sm font-bold text-white">Çıkış yapmak istiyor musunuz?</h3><p className="text-xs text-slate-400 mt-1">Oturumunuz güvenli şekilde kapatılacak.</p></div></div><div className="flex justify-end gap-2"><button type="button" onClick={closeOverlay} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Vazgeç</button><button type="button" onClick={() => { const wasSupport = Boolean(adminSupportFirm); clearAppSession(); void (wasSupport ? Promise.resolve() : Promise.resolve(recordMemberEvent("logout")).catch(() => undefined)).finally(() => { void signOutTenant(); }); loginEventSentRef.current = false; setMemberGate({ status: "idle" }); setAdminSupportFirm(null); const remembered = readRememberedUsername(); setLoginUser(remembered); setRememberLogin(Boolean(remembered)); setLoginPass(""); navigateRoute({ viewMode: "landing", memberTab: "home", adminSection: "overview", adminDrawer: false, overlay: null }); }} className="px-3.5 py-2 rounded-lg bg-amber-500 text-xs font-bold text-slate-950">Çıkış Yap</button></div></div></div>}
+      {logoutDialogOpen && <div className="no-print fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-sm w-full p-5 shadow-2xl space-y-4"><div className="flex items-center gap-3"><div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-300 flex items-center justify-center"><LogOut className="w-5 h-5" /></div><div><h3 className="text-sm font-bold text-white">Çıkış yapmak istiyor musunuz?</h3><p className="text-xs text-slate-400 mt-1">Oturumunuz güvenli şekilde kapatılacak.</p></div></div><div className="flex justify-end gap-2"><button type="button" onClick={closeOverlay} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Vazgeç</button><button type="button" onClick={() => finishWorkspaceSession("manual")} className="px-3.5 py-2 rounded-lg bg-amber-500 text-xs font-bold text-slate-950">Çıkış Yap</button></div></div></div>}
       {onboardingOpen && viewMode === "member" && <div className="no-print fixed inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"><div className="bg-slate-900 border border-amber-500/40 rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4"><div><div className="text-[11px] font-bold uppercase tracking-wider text-amber-400">İLK GİRİŞ KURULUMU</div><h2 className="text-xl font-black text-white">Kurum Profilini Tamamla</h2><p className="text-xs text-slate-400 mt-1">Bu bilgiler teklif ve A4 PDF antetinde kullanılacaktır.</p></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{[["companyName","Kurum / Firma Adı"],["ownerName","Yetkili Adı"],["phone","Telefon"],["email","E-posta"],["cityDistrict","Şehir / İlçe"],["address","Açık Adres"]].map(([key,label]) => <div key={key}><label className="block text-[11px] text-slate-400 mb-1">{label}</label><input value={onboardingForm[key]} onChange={(e) => setOnboardingForm((v) => ({ ...v, [key]: e.target.value }))} className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /></div>)}</div><div className="space-y-2"><label className="block text-[11px] text-slate-400">Firma Logosu (görsel yükleme, URL veya kısa monogram)</label><input value={onboardingForm.logoUrl} onChange={(e) => setOnboardingForm((v) => ({ ...v, logoUrl: e.target.value }))} placeholder="https://... veya ML" className="w-full rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white" /><label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500 text-slate-950 text-xs font-bold cursor-pointer"><Upload className="w-3.5 h-3.5" /> Görsel yükle<input type="file" accept="image/png,image/jpeg,image/svg+xml" className="hidden" onChange={(e) => { const file=e.target.files?.[0]; if (!file) return; const reader=new FileReader(); reader.onload=()=>setOnboardingForm((v)=>({...v,logoUrl:String(reader.result||"")})); reader.readAsDataURL(file); }} /></label></div><div className="flex justify-end gap-2"><button type="button" onClick={() => { setFirmSettings((v) => ({ ...v, onboardingCompleted: true })); closeOverlay(); }} className="px-3.5 py-2 rounded-lg bg-slate-800 text-xs text-slate-300">Daha sonra</button><button type="button" onClick={() => { const completed = { ...onboardingForm, companyName: onboardingForm.companyName.trim() || firmSettings.companyName, phone: persistPhone(onboardingForm.phone) || onboardingForm.phone, address: onboardingForm.address.trim(), onboardingCompleted: true }; setFirmSettings((v) => normalizeSettings({ ...v, ...completed, watermarkText: completed.companyName })); setSiteCity(onboardingForm.cityDistrict || siteCity); closeOverlay(); showToast("Kurum profili kaydedildi; teklif ve PDF anteti güncellendi."); }} className="px-4 py-2 rounded-lg bg-amber-500 text-xs font-extrabold text-slate-950">Profili Kaydet</button></div></div></div>}
       {/* ==================================================================== */}
       {/* VIEW 1: MARH-LAB PAZARLAMA & SAAS VİTRİN ANA EKRANI                  */}
@@ -5265,7 +5341,7 @@ export default function App() {
             navigateRoute({ viewMode: "member", memberTab: "home", adminDrawer: false, overlay: null });
             void recordAdminAudit({ actor: "marhlab-admin", action: "login", module: "support_session", tenant_id: /^[0-9a-f-]{36}$/i.test(firm.id) ? firm.id : null, record_id: firm.id, details: `Yönetici teknik destek oturumu açtı: ${firm.companyName}.` });
           }}
-          onExit={() => { void recordAdminAudit({ actor: "marhlab-admin", action: "logout", module: "authentication", details: "Yönetici oturumu kapatıldı." }); window.sessionStorage.removeItem("marhlab.audit.session"); setAdminAuditConfigured(false); navigateRoute({ viewMode: "landing", memberTab: "home", adminSection: "overview", adminDrawer: false, overlay: null }); }}
+          onExit={() => finishWorkspaceSession("manual")}
           showToast={showToast}
           siteAnalytics={siteAnalytics}
           siteAnalyticsLoading={siteAnalyticsLoading}
