@@ -237,3 +237,54 @@ test("finance ledger report and receipt are real downloadable PDFs with share ac
  const [download]=await Promise.all([page.waitForEvent("download"),dialog.getByRole("button",{name:"PDF İndir",exact:true}).click()]);const bytes=await fs.readFile((await download.path())!);expect(bytes.toString("latin1")).toContain("/MediaBox [0 0 841.89 595.28]");
  await dialog.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF"]);
 });
+
+test("mobile glass review guides user to the first missing row, opens details, flags missing fields and price",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await seed(page,{"marhlab.tenant.qa.glass-orders":[{id:"review-ux",orderCode:"CAMUX001",customerName:"SENTETIK",orderStatus:"draft",lines:[
+    {id:"ux1",widthMm:3094,heightMm:752,quantity:6,glassColor:"Şeffaf+Füme",glassFeature:"4+12+4 Isıcam Temper+Rodaj",note:"Üst ve orta",holeNote:"",measureSource:"estimate"},
+    {id:"ux2",widthMm:3100,heightMm:754,quantity:3,glassColor:"Şeffaf+Füme",glassFeature:"4+12+4 Isıcam Temper+Rodaj",note:"Alt",holeNote:"",measureSource:"estimate"}
+  ]}]});
+  await page.goto("/#/member/glass");
+  await page.getByText("CAMUX001",{exact:true}).click();
+  const editor=page.locator("#glass-order-editor"), info=editor.getByText("ⓘ Ölçü doğrulama bilgisi",{exact:true});
+  await expect(info.locator("..")).not.toHaveAttribute("open","");
+  await expect(editor.getByText(/Genel tahmin, üreticiye ait/)).not.toBeVisible();
+  await info.click();await expect(editor.getByText(/Genel tahmin, üreticiye ait/)).toBeVisible();await info.click();
+  const confirm=editor.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/);
+  await expect(confirm).toBeDisabled();
+  await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
+  const r1=editor.locator("#glass-review-row-0"),r2=editor.locator("#glass-review-row-1");
+  await expect(r1).toHaveAttribute("data-invalid","true");
+  await expect(r1.locator("[data-glass-row-review]")).toHaveAttribute("open","");
+  await expect(r1.getByLabel("Gerçek EN (mm)",{exact:true})).toBeVisible();
+  const field=r1.getByLabel("Gerçek EN (mm)",{exact:true});
+  expect((await field.boundingBox())!.width).toBeGreaterThan(100);
+  expect((await field.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await r1.getByRole("button",{name:"Bu gerçek ölçü satırını doğrula"}).click();
+  await expect(field).toHaveAttribute("aria-invalid","true");await expect(field).toBeFocused();
+  await field.fill("3094");await expect(field).toHaveAttribute("aria-invalid","false");
+  await r1.getByLabel("Gerçek BOY (mm)",{exact:true}).fill("752");
+  await r1.getByLabel("Gerçek ADET",{exact:true}).fill("6");
+  await r1.getByLabel(/Gerçek teknik kaynak/).fill("İzole QA teknik belge");
+  await r1.getByRole("button",{name:"Bu gerçek ölçü satırını doğrula"}).click();
+  await expect(r1).toHaveAttribute("data-verified","true");
+  await expect(confirm).toBeDisabled();
+  await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
+  await expect(r2.locator("[data-glass-row-review]")).toHaveAttribute("open","");
+  await expect(r2).toHaveAttribute("data-invalid","true");
+  await r2.getByLabel("Gerçek EN (mm)",{exact:true}).fill("3100");
+  await r2.getByLabel("Gerçek BOY (mm)",{exact:true}).fill("754");
+  await r2.getByLabel("Gerçek ADET",{exact:true}).fill("3");
+  await r2.getByLabel(/Gerçek teknik kaynak/).fill("İzole QA teknik belge");
+  await r2.getByRole("button",{name:"Bu gerçek ölçü satırını doğrula"}).click();
+  await expect(r2).toHaveAttribute("data-verified","true");
+  await editor.getByRole("button",{name:/Tüm satırlar hazır · Onaya git/}).click();
+  await expect(confirm).toBeFocused();await confirm.check();
+  await editor.getByRole("button",{name:/Cam siparişi verildi · Fiyat gerekli/}).click();
+  const price=editor.locator("#glass-unit-price");
+  await expect(price).toHaveAttribute("aria-invalid","true");await expect(price).toBeFocused();
+  await expect(editor.getByText("Gerçek m² fiyatı gerekli.")).toBeVisible();
+  await price.fill("1950");await expect(price).toHaveAttribute("aria-invalid","false");
+  await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
+  // No order committed, no actual supplier or account touched.
+});

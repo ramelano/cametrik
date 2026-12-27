@@ -219,3 +219,28 @@
     .lg-root[data-lg-view="member"] .member-mobile-shell[data-member-tab="glass"] > footer{margin-top:12px;margin-bottom:0;padding:12px 14px}
   }
 }
+
+/* Cam order review: actionable short errors, details on demand. */
+@media screen {
+  #glass-order-editor .glass-review-info {border:0;padding:0;box-shadow:none;background:transparent}
+  #glass-order-editor .glass-review-info>summary {color:var(--cf-muted);font-size:12px;min-height:44px;font-weight:650}
+  #glass-order-editor .glass-review-info[open]>summary {margin-bottom:6px}
+  #glass-order-editor .glass-verification-progress {font-size:13px;font-weight:750;color:var(--cf-accent)}
+  #glass-order-editor .glass-actual-review-row {display:grid;gap:6px;min-width:0;padding:12px;border:1px solid var(--cf-border);border-radius:12px;background:var(--cf-surface);scroll-margin-block:80px}
+  #glass-order-editor .glass-actual-review-row[data-invalid="true"],#glass-order-editor #glass-add-row[data-invalid="true"] {border:2px solid var(--cf-danger);box-shadow:0 0 0 3px #f43f5e28}
+  #glass-order-editor .glass-actual-review-row[data-verified="true"] {border-color:var(--cf-success);background:var(--cf-success-well)}
+  #glass-order-editor .glass-actual-review-row[data-verified="true"] b {color:var(--cf-success)!important}
+  #glass-order-editor .glass-row-inputs label {display:grid;gap:4px;min-width:0;cursor:auto}
+  #glass-order-editor .glass-row-inputs input {display:block;width:100%;min-width:0;height:auto;min-height:44px;margin-top:2px;flex:auto}
+  #glass-order-editor .glass-row-inputs button,#glass-order-editor [data-glass-document-verify] {min-height:44px;margin-top:8px;white-space:normal}
+  #glass-order-editor .glass-review-blocked {display:grid;gap:6px;padding:8px;border-radius:10px;background:var(--cf-danger-well,#fee2e2);color:var(--cf-danger)}
+  #glass-order-editor .glass-review-blocked p {color:inherit}
+  #glass-order-editor .glass-review-jump {min-height:44px;padding:8px 12px;font-size:13px;font-weight:800;border:1px solid var(--cf-accent-border);border-radius:10px;background:var(--cf-accent-well);color:var(--cf-accent);text-align:center;white-space:normal}
+  #glass-order-editor .glass-production-label {min-height:44px;align-items:center}
+  #glass-order-editor .glass-production-label:has(input:disabled) {opacity:.72;cursor:not-allowed}
+  #glass-order-editor .glass-row-inputs [aria-invalid="true"],#glass-order-editor #glass-unit-price[aria-invalid="true"] {border:2px solid var(--cf-danger)!important}
+  #glass-order-editor .glass-review-jump:focus-visible,#glass-order-editor .glass-row-inputs summary:focus-visible {outline:2px solid var(--cf-accent);outline-offset:3px}
+}
+@media screen {
+  #glass-order-editor .glass-row-inputs input[data-valid="true"],#glass-order-editor #glass-unit-price[data-valid="true"] {border:2px solid var(--cf-success)!important}
+}
