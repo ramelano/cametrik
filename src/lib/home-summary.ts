@@ -24,8 +24,8 @@ const sameDay = (a: Date, b: Date) => sameMonth(a, b) && a.getDate() === b.getDa
 
 export type SummaryQuote = { id?: unknown; orderCode?: unknown; customerName?: unknown; status?: unknown; date?: unknown; total: number };
 export type SummaryEntry = { id?: unknown; kind?: unknown; amount?: unknown; date?: unknown; customerName?: unknown; dueDate?: unknown; isClosed?: unknown };
-export type SummaryGlassOrder = { id?: unknown; orderCode?: unknown; customerName?: unknown; jobName?: unknown; date?: unknown; amount?: unknown; isDeleted?: unknown };
-export type ActivityItem = { id: string; kind: "quote-pending" | "quote-approved" | "income" | "expense" | "glass-order"; title: string; detail: string; amount: number; date: Date };
+export type SummaryGlassOrder = { id?: unknown; orderCode?: unknown; customerName?: unknown; jobName?: unknown; date?: unknown; amount?: unknown; amountKnown?: boolean; dateKnown?: boolean; isDeleted?: unknown };
+export type ActivityItem = { id: string; kind: "quote-pending" | "quote-approved" | "income" | "expense" | "glass-order"; title: string; detail: string; amount: number; amountKnown?: boolean; date: Date };
 
 const INCOME = ["income", "adjustment_in"];
 const OUTGO = ["expense", "refund", "adjustment_out"];
@@ -61,8 +61,9 @@ export function summarizeHome(quotes: SummaryQuote[], entries: SummaryEntry[], n
       id: "g-" + String(order.id ?? order.orderCode),
       kind: "glass-order",
       title: String(order.customerName || order.jobName || "Cam siparişi"),
-      detail: "Cam siparişi • " + String(order.orderCode || ""),
-      amount: Number(order.amount) || 0,
+      detail: "Cam siparişi • " + String(order.orderCode || "") + (order.dateKnown === false ? " • Sipariş tarihi doğrulanmadı" : ""),
+      amount: order.amountKnown === false ? 0 : Number(order.amount) || 0,
+      amountKnown: order.amountKnown,
       date: d,
     });
   }

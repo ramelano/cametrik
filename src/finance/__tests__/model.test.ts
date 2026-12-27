@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  accountBalances, addMonths, cashFlow, computeReceivables, customerStatement, depositEntriesToCreate, depositEntryId, dueItems, expenseByCategory,
+  accountBalances, addMonths, cashFlow, cancelJobInstallments, collectibleInstallments, suggestedReceiptVatRate, computeReceivables, customerStatement, depositEntriesToCreate, depositEntryId, dueItems, expenseByCategory,
   filterEntries, isoDate, methodLabel, monthlySeries, periodTotals, recurringEntryId, recurringToGenerate, splitInstallments, stableUuid, todayTR, vatPart, vatSummary,
   type FinanceEntry, type JobLike,
 } from "../model";
@@ -66,6 +66,36 @@ describe("computeReceivables", () => {
     const entries = [e({ amount: 10000, quoteId: "q3", customerName: "Ayşe Kaya" })];
     const r = computeReceivables(jobs.filter((j) => j.id !== "q3"), entries, customers);
     expect(r.balances.get("ayşe kaya")!.advance).toBe(10000);
+  });
+  it("preserves a cancelled-job direct payment instead of allocating to another job", () => {
+    const ledger = [e({amount:400,quoteId:"q1",quoteCode:"PRJ-1",customerName:"Ali Yılmaz"}),e({kind:"refund",amount:100,quoteId:"q1",customerName:"Ali Yılmaz"})];
+    const r = computeReceivables([jobs[1]],ledger,customers);
+    expect(r.jobs[0]).toMatchObject({collected:0,remaining:50000});
+    expect(r.balances.get("ali yılmaz")).toMatchObject({advance:300,remaining:50000});
+    expect(customerStatement("ali yılmaz",[jobs[1]],ledger,customers).closing).toBe(49700);
+    expect(r.totalRemaining).toBe(50000);
+  });
+  it("counts an unlinked refund in total customer debt even without approved jobs", () => {
+    const r=computeReceivables([],[e({kind:"refund",amount:100,customerName:"Ali Yılmaz"})],customers);
+    expect(r.totalRemaining).toBe(100);
+    expect(r.totalJobRemaining).toBe(0);
+    expect(r.balances.get("ali yılmaz")?.remaining).toBe(100);
+  });
+  it("cancels only active incoming schedules linked to the quote and hides orphan installments", () => {
+    const row = {id:"i1",quoteId:"q1",quoteCode:"PRJ-1",customerName:"Ali Yılmaz",direction:"in" as const,status:"open" as const,amount:500,dueDate:"2026-12-01"};
+    const rows=[row,{...row,id:"paid",status:"paid" as const},{...row,id:"out",direction:"out" as const},{...row,id:"free",quoteId:"",quoteCode:""},{...row,id:"other",quoteId:"q2",quoteCode:"PRJ-2"}];
+    const cancelled=cancelJobInstallments(rows,jobs[0],"2026-12-27");
+    expect(cancelled.map(r=>r.status)).toEqual(["cancelled","paid","open","open","open"]);
+    expect(collectibleInstallments(rows,[jobs[1]]).map(r=>r.id)).toEqual(["out","free","other"]);
+    expect(dueItems(cancelled,[],"2026-12-27").some(r=>r.id==="i1")).toBe(false);
+  });
+  it("defaults to historical explicit receipt VAT including zero, supports missing and invalid data", () => {
+    expect(suggestedReceiptVatRate({...jobs[0],vatRate:10},true,20)).toBe(10);
+    expect(suggestedReceiptVatRate({...jobs[0],vatRate:0},true,20)).toBe(0);
+    expect(suggestedReceiptVatRate({...jobs[0],vatRate:null},true,20)).toBeNull();
+    expect(suggestedReceiptVatRate({...jobs[0],vatRate:101},true,20)).toBe(20);
+    expect(suggestedReceiptVatRate(jobs[0],true,20)).toBe(20);
+    expect(suggestedReceiptVatRate({...jobs[0],vatRate:10},false,20)).toBeNull();
   });
   it("refunds reduce collected money; open due-dated legacy entries are not counted", () => {
     const r = computeReceivables(jobs, [e({ amount: 30000, quoteId: "q3" }), e({ kind: "refund", amount: 5000, quoteId: "q3" }), e({ amount: 999, quoteId: "q3", dueDate: "2027-01-01" })], customers);

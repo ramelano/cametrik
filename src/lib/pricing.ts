@@ -2,9 +2,12 @@ export type PricedItem = { widthCm?: number | string; heightCm?: number | string
 
 /** An explicit 0% is a real rate, not a missing setting. Older quotes
  * without a stored rate still use the current firm fallback. */
+export function isValidQuoteVatRate(raw: unknown): boolean {
+  return raw != null && String(raw).trim() !== "" && Number.isFinite(Number(raw)) && Number(raw) >= 0 && Number(raw) <= 100;
+}
+
 export function resolveQuoteVatRate(value: unknown, fallback: unknown = 20): number {
-  const valid = (raw: unknown) => raw != null && String(raw).trim() !== "" && Number.isFinite(Number(raw)) && Number(raw) >= 0;
-  return valid(value) ? Number(value) : valid(fallback) ? Number(fallback) : 20;
+  return isValidQuoteVatRate(value) ? Number(value) : isValidQuoteVatRate(fallback) ? Number(fallback) : 20;
 }
 
 /** Quote totals (area in m², amounts in TL, each line rounded). Extracted unchanged from App.tsx. */

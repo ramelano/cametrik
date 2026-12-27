@@ -1,5 +1,5 @@
 import { recordedGlassJobCosts } from "./glass-finance";
-import { installmentRemaining, recordedExpenseExKnownVat, type FinanceInstallment } from "../finance/model";
+import { installmentRemaining, recordedExpenseExKnownVat, todayTR, type FinanceInstallment } from "../finance/model";
 // Atölye istatistikleri: teklif, tahsilat, gider ve cam siparişinden saf hesaplar.
 
 import { parseLooseDate } from "./home-summary";
@@ -123,7 +123,7 @@ export function computeWorkshopStats(input: {
   receivables?: Array<{ customerName?: string; quoteCode?: string; remaining?: number; date?: unknown; deliveryDate?: unknown }>;
   installments?: FinanceInstallment[];
 }) {
-  const now = input.now || new Date();
+  const now = parseLooseDate(todayTR(input.now || new Date())) || input.now || new Date();
   const vatRate = Number(input.vatRate ?? 20);
   const quotes = (input.quotes || []).filter((quote) => inPeriod(quote.date, input.period, now) || (input.period === "all" && !parseLooseDate(quote.date)));
   const approved = quotes.filter((quote) => quote.status === "approved");
@@ -148,14 +148,24 @@ export function computeWorkshopStats(input: {
   }, 0));
 
   const liveOrders = (input.glassOrders || []).filter((order) => order && !order.isDeleted && order.orderStatus !== "draft");
-  const periodOrders = liveOrders.filter((order) => inPeriod(order.createdAt || order.deliveryDate || order.updatedAt, input.period, now));
+  const issueDate = (order: GlassOrder) => {
+    // issuedAt is an instant, not a calendar date: report in Türkiye's business timezone.
+    const stamp = order.issuedAt ? new Date(order.issuedAt) : null;
+    return stamp && Number.isFinite(stamp.getTime()) ? todayTR(stamp) : "";
+  };
+  const unknownIssueDateCount = input.period === "all" ? 0 : liveOrders.filter(order=>!issueDate(order)).length;
+  const periodOrders = liveOrders.filter(order=>inPeriod(issueDate(order),input.period,now));
   const periodGlassCosts = recordedGlassJobCosts(periodOrders, input.glassPrices || [], input.glassPayments || []);
   const missingGlassCostCount = periodGlassCosts.filter(row => row.unknownCost).length;
   const glassCost = round2(periodGlassCosts.reduce((sum, cost) => sum + cost.cost, 0));
   const knownPeriodOrders = periodOrders.filter(order => hasRecordedGlassCost(order, input.glassPrices || []));
   const glassPayable = round2(knownPeriodOrders.reduce((sum, order) => sum + calcGlassOrderCost(order, input.glassPrices || []).payable, 0));
-  const glassPaid = round2(periodOrders.reduce((sum, order) => sum + orderBalance(order, input.glassPrices || [], input.glassPayments || []).paid, 0));
-  const glassDebt = round2(knownPeriodOrders.reduce((sum, order) => sum + orderBalance(order, input.glassPrices || [], input.glassPayments || []).remaining, 0));
+  const periodPayments = (input.glassPayments || []).filter(payment=>!payment.isDeleted && Number(payment.amount)>0 && inPeriod(payment.paidAt,input.period,now));
+  const glassPaid = round2(periodPayments.reduce((sum,payment)=>sum+Number(payment.amount),0));
+  // Outstanding debt is a current balance, not a period flow.
+  const knownLiveOrders = liveOrders.filter(order=>hasRecordedGlassCost(order,input.glassPrices || []));
+  const glassDebt = round2(knownLiveOrders.reduce((sum,order)=>sum+orderBalance(order,input.glassPrices || [],input.glassPayments || []).remaining,0));
+  const unknownGlassDebtCount = liveOrders.length-knownLiveOrders.length;
   const glassM2 = round2(periodOrders.reduce((sum, order) => sum + (order.lines || []).reduce((lineSum, line) => lineSum + lineM2(line), 0), 0));
 
   const specMap = new Map<string, number>();
@@ -283,6 +293,8 @@ export function computeWorkshopStats(input: {
     glassCost,
     glassPayable,
     missingGlassCostCount,
+    unknownIssueDateCount,
+    unknownGlassDebtCount,
     expenses,
     // A period comparison of net sales less recorded costs, not a statutory
     // profit figure. Unrecorded costs, accrual timing, tax, etc. are unknown.

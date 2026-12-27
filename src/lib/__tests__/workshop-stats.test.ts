@@ -61,6 +61,7 @@ const orders: GlassOrder[] = [{
   lines: [{ id: "l1", widthMm: 2000, heightMm: 2000, quantity: 1, glassColor: "Şeffaf", glassFeature: "8mm Temperli", holeNote: "", note: "" }],
   notes: "",
   createdAt: "2026-12-11T10:00:00.000Z",
+  issuedAt: "2026-12-11T10:00:00.000Z",
   updatedAt: "2026-12-11T10:00:00.000Z",
 }];
 const payments: GlassOrderPayment[] = [{ id: "pay1", orderId: "g1", amount: 1000, paidAt: "2026-12-15", method: "Nakit", note: "" }];
@@ -116,6 +117,28 @@ describe("workshop stats", () => {
     expect(next).toMatchObject({glassCost:0,expenses:0,recordedMargin:0});
   });
 
+  it("uses issue date for accrual and payment date for supplier cash, not draft date", () => {
+    const issuedOrder={...orders[0],createdAt:"2026-11-28T12:00:00Z",issuedAt:"2026-12-02T12:00:00Z",updatedAt:"2026-12-03T12:00:00Z"};
+    const pay={...payments[0],paidAt:"2026-12-03"};
+    const input={quotes,entries,glassOrders:[issuedOrder],glassPrices:prices,glassPayments:[pay],period:"month" as const};
+    const nov=computeWorkshopStats({...input,now:new Date(2026,10,30)});
+    const dec=computeWorkshopStats({...input,now});
+    expect(nov).toMatchObject({glassCost:0,glassPaid:0});
+    expect(dec).toMatchObject({glassCost:4000,glassPaid:1000,recordedMargin:14500});
+    const jan=computeWorkshopStats({...input,glassPayments:[{...pay,paidAt:"2027-01-03"}],now:new Date(2027,0,10)});
+    expect(jan).toMatchObject({glassCost:0,glassPaid:1000,glassDebt:3000});
+  });
+  it("recognizes the issue date in Türkiye, including midnight month changes", () => {
+    const input={quotes:[],entries:[],glassOrders:[{...orders[0],issuedAt:"2026-11-30T21:05:00Z"}],glassPrices:prices,glassPayments:[],period:"month" as const};
+    expect(computeWorkshopStats({...input,now:new Date("2026-12-01T08:00:00+03:00")})).toMatchObject({glassCost:4000});
+    expect(computeWorkshopStats({...input,now:new Date("2026-11-30T20:59:00Z")})).toMatchObject({glassCost:0});
+  });
+  it("does not fabricate historical supplier issue dates; all-time still includes legacy cost", () => {
+    const legacy={...orders[0],issuedAt:null};
+    const input={quotes,entries,glassOrders:[legacy],glassPrices:prices,glassPayments:payments,period:"month" as const,now};
+    expect(computeWorkshopStats(input)).toMatchObject({glassCost:0,unknownIssueDateCount:1,glassPaid:1000,glassDebt:3000});
+    expect(computeWorkshopStats({...input,period:"all"})).toMatchObject({glassCost:4000,unknownIssueDateCount:0});
+  });
   it("shows remaining overdue installments after partial payment and refund, not original face value", () => {
     const installment = {id:"inst-1",customerName:"Test",quoteCode:"PRJ-1",direction:"in" as const,amount:1000,dueDate:"2026-12-20",status:"open" as const};
     const stats = computeWorkshopStats({quotes:[],entries:[

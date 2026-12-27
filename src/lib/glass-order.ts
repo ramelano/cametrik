@@ -97,6 +97,8 @@ export type GlassOrder = {
   quoteCode: string;
   deliveryDate: string;
   orderStatus: GlassOrderStatus;
+  issuedAt?: string | null;
+  reopenedAt?: string | null;
   unitPriceOverride: number | null;
   vatEnabled: boolean;
   vatRate: number;
@@ -271,7 +273,7 @@ export function supplierPayableTotal(orders: GlassOrder[], prices: GlassSupplier
  * on an old order is not historical cost evidence. */
 export function hasRecordedGlassCost(order: GlassOrder, prices: GlassSupplierPrice[]) {
   const cost = calcGlassOrderCost(order, prices);
-  return order.unitPriceOverride != null && Number.isFinite(Number(order.unitPriceOverride)) && Number(order.unitPriceOverride) > 0 && cost.totalM2 > 0 && cost.subtotal > 0;
+  return order.unitPriceOverride != null && Number.isFinite(Number(order.unitPriceOverride)) && Number(order.unitPriceOverride) > 0 && glassSupplierOrderReady(order) && cost.totalM2 > 0 && cost.subtotal > 0;
 }
 
 /** Glass-only difference, never a complete job profit. For a linked quote
@@ -453,7 +455,7 @@ export function applyQuoteToGlassOrder(
     const lines = buildGlassLinesFromQuoteItems(quote.items, workshop, { prices: options.prices });
     if (lines.length) next.lines = lines; // Invalid estimates never erase existing measurements.
   }
-  return next;
+  return resetDraftPriceOnSpecificationChange(order, next);
 }
 
 export function buildGlassOrderFromQuote(
@@ -529,11 +531,56 @@ export function duplicateGlassOrder(order: GlassOrder, existing: GlassOrder[], n
     id: crypto.randomUUID(),
     orderCode: nextGlassOrderCode(existing),
     orderStatus: "draft",
+    issuedAt: null,
+    reopenedAt: null,
+    unitPriceOverride: null,
     createdAt: now,
     updatedAt: now,
     lines: (order.lines || []).map((line) => ({ ...line, id: crypto.randomUUID() })),
     isDeleted: false,
   };
+}
+
+function glassSpecificationSet(order: GlassOrder): string {
+  return JSON.stringify([order.quoteId, [...new Set(order.lines.map(line => specKeyOf(line.glassColor, line.glassFeature)))].sort()]);
+}
+
+/** A copied or changed specification needs a fresh supplier rate confirmation. */
+export function resetDraftPriceOnSpecificationChange(previous: GlassOrder, next: GlassOrder): GlassOrder {
+  return previous.orderStatus === "draft" && next.orderStatus === "draft" && glassSpecificationSet(previous) !== glassSpecificationSet(next)
+    ? { ...next, unitPriceOverride: null, issuedAt: null } : next;
+}
+
+function frozenGlassOrderFields(order: GlassOrder) {
+  return JSON.stringify([order.orderCode, order.quoteId, order.quoteCode, order.customerId, order.salePrice, order.vatEnabled, order.vatRate, order.lines]);
+}
+
+/** Issued orders are historical cost evidence. Changes must follow explicit
+ * return-to-draft (unpaid only), or one-time legacy rate correction. */
+export function glassOrderMutationProblem(previous: GlassOrder, next: GlassOrder, payments: GlassOrderPayment[], intent: "normal" | "return" | "legacy-price" = "normal"): string | null {
+  if (previous.id !== next.id) return "Sipariş kimliği değiştirilemez.";
+  if (previous.orderStatus === "draft") return null;
+  const paid = paidAmount(payments, previous.id);
+  if (next.isDeleted) return "Verilmiş sipariş silinemez.";
+  if (next.orderStatus === "draft") {
+    return intent === "return" && !payments.some(p => p.orderId === previous.id && !p.isDeleted)
+      ? null : "Ödemesi bulunan veya onaysız sipariş taslağa çevrilemez.";
+  }
+  if (frozenGlassOrderFields(previous) !== frozenGlassOrderFields(next)) return "Verilmiş siparişin ölçüsü, bağlantısı ve maliyeti kilitlidir; önce onaylı taslak düzeltmesini kullanın.";
+  if (previous.unitPriceOverride !== next.unitPriceOverride) {
+    if (intent !== "legacy-price" || Number(previous.unitPriceOverride) > 0 || !hasRecordedGlassCost(next, []) || calcGlassOrderCost(next, []).payable + 0.009 < paid)
+      return "Verilmiş fiyat değiştirilemez; yalnız eksik tarihi fiyat doğrulanabilir.";
+  }
+  if ((previous.issuedAt || null) !== (next.issuedAt || null)) return "Sipariş tarihi değiştirilemez.";
+  return null;
+}
+
+export function glassPaymentProblem(order: GlassOrder, payment: GlassOrderPayment, payments: GlassOrderPayment[]): string | null {
+  if (order.isDeleted || order.orderStatus === "draft" || !hasRecordedGlassCost(order, [])) return "Önce geçerli verilmiş sipariş maliyetini doğrulayın.";
+  const amount = Number(payment.amount);
+  if (!Number.isFinite(amount) || !(amount > 0) || Math.abs(round2(amount) - amount) > 0.000001) return "Geçerli ödeme tutarı girin.";
+  const remaining = round2(calcGlassOrderCost(order, []).payable - paidAmount(payments.filter(row => row.id !== payment.id), order.id));
+  return amount > remaining + 0.000001 ? "Ödeme kalan camcı borcunu aşamaz." : null;
 }
 
 /** A supplier document must not turn unfinished draft measurements into an order. */
@@ -611,6 +658,8 @@ export function normalizeGlassOrder(value: unknown): GlassOrder {
     quoteCode: String(src.quoteCode || ""),
     deliveryDate: String(src.deliveryDate || "").slice(0, 10),
     orderStatus: status,
+    issuedAt: status !== "draft" && typeof src.issuedAt === "string" && Number.isFinite(Date.parse(src.issuedAt)) ? new Date(src.issuedAt).toISOString() : null,
+    reopenedAt: typeof src.reopenedAt === "string" && Number.isFinite(Date.parse(src.reopenedAt)) ? new Date(src.reopenedAt).toISOString() : null,
     unitPriceOverride: override != null && Number.isFinite(override) ? override : null,
     vatEnabled: Boolean(src.vatEnabled),
     vatRate: Number.isFinite(Number(src.vatRate)) ? Number(src.vatRate) : 20,

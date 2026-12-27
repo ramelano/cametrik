@@ -21,6 +21,9 @@ describe("xlsx / csv export", () => {
     expect(body).toContain("Giriş geçmişi");
     expect(body).toMatch(/<c r="C2"[^>]*><v>3<\/v>/);
   });
+  it("keeps negative money numeric but guards strings posing as spreadsheet formulas", () => {
+    expect(toCsv([[-1200,"-malicious","  =1+1"]])).toBe("\ufeff-1200;'-malicious;'  =1+1");
+  });
   it("writes Excel-friendly CSV with a formula-injection guard", () => {
     const csv = toCsv([["a", "b;c"], ["=HYPERLINK(1)", 'x"y'], [null, 5]]);
     expect(csv.startsWith("\ufeff")).toBe(true);

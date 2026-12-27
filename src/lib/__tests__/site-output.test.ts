@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { containsPriceLeak, formatCustomerQuoteWhatsApp, formatSiteQuoteWhatsApp } from "../site-output";
+import { containsPriceLeak, formatCustomerQuoteWhatsApp, formatSiteQuoteWhatsApp, projectSiteQuote, siteWhatsAppHref } from "../site-output";
 import { packQuoteItemsForCloud, readQuoteDeliveryDate, unpackQuoteDeliveryDate } from "../quote-schedule";
 
 const quote = {
@@ -22,6 +22,30 @@ describe("site output", () => {
     expect(text).toContain("Menfez");
     expect(containsPriceLeak(text)).toBe(false);
     expect(text).not.toMatch(/₺/);
+  });
+
+
+  it("projects a separate site record and cannot copy prices from custom labels or commercial notes", () => {
+    const contaminated = { ...quote, projectTitle: "QA ÖDEME ₺999", terms: "QA PEŞİNAT ₺12.345",
+      items: [{ ...quote.items[0], facadeName: "QA ÖZEL ₺888", seriesName: "QA MALİYET ₺777",
+        glassShortLabel: "QA ₺666", glassFeature: "QA ₺555", holeNote: "QA CAM BEDELİ ₺444",
+        unitPrice: 12345, total: 44444 }] };
+    const projected = projectSiteQuote(contaminated);
+    expect(projected.projectTitle).toBe("Şantiye / montaj");
+    expect(projected.items[0].facadeName).toBe("Cephe 1");
+    expect(projected.items[0].holeNote).toContain("teyit");
+    expect(projected.items[0]).not.toHaveProperty("unitPrice");
+    expect(projected).not.toHaveProperty("terms");
+    expect(JSON.stringify(projected)).not.toContain("₺");
+    expect(formatSiteQuoteWhatsApp(contaminated, "Örnek Yapı")).not.toMatch(/₺|QA PEŞİNAT|QA ÖZEL|QA MALİYET|QA CAM BEDELİ/);
+  });
+
+  it("asks WhatsApp to select a recipient instead of sending the workshop summary to the customer", () => {
+    const site = new URL(siteWhatsAppHref(quote, "Örnek Yapı"));
+    expect(site.pathname).toBe("/");
+    expect(site.searchParams.get("text")).toContain("Demo Müşteri");
+    const customer = new URL(siteWhatsAppHref({ ...quote, customerPhone: "05559998877" }, "Örnek Yapı"));
+    expect(customer.pathname).toBe("/");
   });
 
   it("keeps the priced customer summary for the sales flow", () => {

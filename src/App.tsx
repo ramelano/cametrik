@@ -7,6 +7,7 @@ import RailTooltip from "./components/RailTooltip";
 import { FirmWatermark } from "./components/FirmWatermark";
 import FirmLogoUpload from "./components/FirmLogoUpload";
 import FirmLogo from "./components/FirmLogo";
+import { ValidatedNumberInput } from "./components/ValidatedNumberInput";
 import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
@@ -32,7 +33,7 @@ const MoneyDialog = lazy(() => import("./finance/MoneyDialog").then((m) => ({ de
 function FinanceChunkFallback({ overlay = false }: { overlay?: boolean }) {
   return <div className={overlay ? "no-print fixed inset-0 z-[70] bg-black/60 flex items-center justify-center" : "max-w-[1440px] mx-auto px-3 sm:px-6 py-10 flex justify-center"} role="status" aria-live="polite"><span className="mh-spinner-row"><span className="mh-spinner" aria-hidden="true" />Ön muhasebe yükleniyor…</span></div>;
 }
-import { EMPTY_EXTRAS, accountBalances, activeAccounts, chequePortfolioId, computeReceivables, defaultAccountId as defaultFinanceAccountId, depositEntriesToCreate, isLocked, installmentRemaining, reconcileInstallmentPayments, signedAmount, recurringToGenerate, todayTR, type FinanceEntry, type FinanceExtras } from "./finance/model";
+import { EMPTY_EXTRAS, accountBalances, activeAccounts, cancelJobInstallments, collectibleInstallments, chequePortfolioId, computeReceivables, defaultAccountId as defaultFinanceAccountId, depositEntriesToCreate, isLocked, installmentRemaining, reconcileInstallmentPayments, signedAmount, effectiveFinanceEntries, buildOutgoingChequeSettlement, chequeEntryFieldsChanged, recurringToGenerate, todayTR, type FinanceEntry, type FinanceExtras } from "./finance/model";
 import type { MoneyExtra } from "./finance/MoneyDialog";
 import { ExportMenu } from "./finance/ExportMenu";
 import { buildFullExport } from "./finance/fullExport";
@@ -40,12 +41,12 @@ import { EXTRA_TABLES, entryFromRow, extrasFromSnapshot, mergeCloudWithLocal } f
 import { createReceiptApi } from "./finance/receipts";
 import "./finance/finance.css";
 import { friendlyErrorMessage } from "./lib/friendly-error";
-import { calcQuoteTotals as calcQuoteTotalsPure } from "./lib/pricing";
+import { calcQuoteTotals as calcQuoteTotalsPure, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
 import { studioProfit, readCostEstimate, costSignature, planStudioTargetPrices } from "./lib/studio-profit";
-import { applyProfitMargin, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
+import { applyProfitMargin, calcLaborCost, type LaborKind, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
 import { optimizeProfileCuts as optimizeProfileCutsLib } from "./lib/cutting";
 import { estimateItemCostPerM2, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
-import { fetchGlassCloud, mergeGlassCloud, readLocalGlassBundle, syncGlassCloud, writeLocalGlassBundle } from "./lib/glass-store";
+import { commitGlassOrderCloud, commitGlassPaymentCloud, fetchGlassCloud, mergeGlassCloud, readLocalGlassBundle, syncGlassCloud, writeLocalGlassBundle } from "./lib/glass-store";
 import { quoteGlassEstimates, buildGlassOrderFromQuote, findLiveGlassOrderForQuote, normalizeGlassOrder, normalizeGlassPayment, normalizeSupplierPrice, matchSupplierPrice, hasRecordedGlassCost, orderBalance, supplierPayableTotal, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./lib/glass-order";
 import { WorkshopSettingsCard } from "./glass/WorkshopSettingsCard";
 import { QuoteFilters, QuoteMoney, type QuoteStatusFilter } from "./glass/QuoteFilters";
@@ -56,9 +57,10 @@ import { reloadForBuild, startVersionWatch } from "./lib/version-check";
 import { relativeDayLabel, summarizeHome } from "./lib/home-summary";
 import { HOME_KPIS } from "./lib/member-home";
 import { OutputModeToggle } from "./components/OutputModeToggle";
-import { formatCustomerQuoteWhatsApp, formatSiteQuoteWhatsApp, siteWhatsAppHref, customerWhatsAppHref, type OutputMode } from "./lib/site-output";
+import { formatCustomerQuoteWhatsApp, projectSiteQuote, siteIdentity, siteWhatsAppHref, customerWhatsAppHref, type OutputMode } from "./lib/site-output";
 import { formatPhoneDisplay, persistPhone, telHref, whatsappHref as buildWhatsAppHref } from "./lib/phone";
 import { fitFacadeDimensions } from "./lib/document-layout";
+import { planQuoteDocument, normalizeQuoteTerms, quoteFlowOverflow, assertQuoteDocumentFits } from "./lib/quote-pages";
 import { defaultOpeningDirection, giyotinPanelRole, normalizeOpeningDirection, openingFieldLabel, openingOptions, openingSummary, panelFieldLabel, profileCutPlans, surmePanelRole } from "./lib/system-opening";
 import { renameCustomerRecords } from "./lib/customer-rename";
 import { cleanCustomerName, customerNameCollision, customerNameKey, mergeContactAddress, resolveQuoteCustomer } from "./lib/customer-identity";
@@ -296,8 +298,8 @@ const SHOWCASE_SYSTEMS = [
     mechanismNote: "L ve U tipi balkonlarda köşe dönüş profili ile kesintisiz panoramik açılım",
     heroTitle: "L ve U Tipi Açılı Balkonlarda Profesyonel Mühendislik Sunumu",
     heroDescription:
-      "Köşe dönüş açılarını girin; Cametrik iki cepheyi yan yana köşe profiliyle çizsin, müşterinize güven veren kurumsal teklif formunu tek sayfada hazırlasın.",
-    badges: ["L & U Balkon Desteği", "Tek Sayfa A4 PDF", "Firma Logo & Filigran"],
+      "Köşe dönüş açılarını girin; Cametrik iki cepheyi yan yana köşe profiliyle çizsin, müşterinize güven veren kurumsal teklif formunu A4 sayfalarda hazırlasın.",
+    badges: ["L & U Balkon Desteği", "A4 PDF · Otomatik Sayfalama", "Firma Logo & Filigran"],
   },
 ];
 
@@ -425,6 +427,10 @@ const ALUMINUM_COLORS = [
   { id: "Ahşap Desen", fill: "#854d0e", stroke: "#422006", labelColor: "#ffffff" },
 ];
 
+const SITE_OUTPUT_CATALOG = {
+  series: SYSTEM_SERIES, glass: GLASS_OPTIONS, glassColors: GLASS_COLORS, aluminumColors: ALUMINUM_COLORS,
+};
+
 const ANGLE_OPTIONS = [
   { value: 0, label: "Düz Cephe (0°)" },
   { value: 90, label: "90° Köşe Dönüş" },
@@ -539,7 +545,8 @@ function NumericInput({ value, onChange, fallback = 0, live = false, ...props })
   }, [value]);
   return <input ref={inputRef} {...props} type="number" value={draft} onChange={(event) => { const next = event.target.value; setDraft(next); if (live) onChange(next.trim() && Number.isFinite(Number(next)) ? Number(next) : fallback); }} onBlur={() => {
     const parsed = Number(draft);
-    onChange(draft.trim() === "" || !Number.isFinite(parsed) ? fallback : parsed);
+    const next = draft.trim() === "" || !Number.isFinite(parsed) ? fallback : parsed;
+    if (!Object.is(next, value)) onChange(next);
   }} />;
 }
 
@@ -2106,6 +2113,12 @@ export default function App() {
   useEffect(() => { if (viewMode === "admin") { void refreshAdminAnalytics(siteAnalyticsRange); void refreshAdminFirmSummaries(); } }, [viewMode, siteAnalyticsRange]);
   useEffect(() => { setAdminFirms(prev => prev.map(f => f.username === firmSettings.username ? { ...f, companyName: firmSettings.companyName, ownerName: firmSettings.ownerName, phone: firmSettings.phone, city: siteCity } : f)); }, [firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.username]);
   const [activeTenantUsername, setActiveTenantUsername] = useState(DEFAULT_FIRM_SETTINGS.username);
+  // An acknowledged asynchronous mutation must never enter another firm's
+  // local state after logout, support-mode entry, or a tenant switch.
+  const glassCommitContext = useRef("");
+  const glassSession = readAppSession();
+  glassCommitContext.current = JSON.stringify([viewMode, cloudTenantId, activeTenantUsername, glassSession?.username, glassSession?.at]);
+
   const [adminSupportFirm, setAdminSupportFirm] = useState<AdminFirm | null>(null);
   const [siteCity, setSiteCity] = useState(() => firmSettings.cityTariffs?.[0]?.city || "Merkez");
   useEffect(() => {
@@ -2128,12 +2141,12 @@ export default function App() {
   const [targetProfit, setTargetProfit] = useState(185000);
   const [priceMode, setPriceMode] = useState("unit");
   const [siteMode, setSiteMode] = useState(false);
+  const [laborKind, setLaborKind] = useState<LaborKind>("install");
   const [approvedStage, setApprovedStage] = useState("Tümü");
   const [quoteStatusFilter, setQuoteStatusFilter] = useState<QuoteStatusFilter>("pending");
   const [quoteSearch, setQuoteSearch] = useState("");
   const [quoteSystemFilter, setQuoteSystemFilter] = useState("Tümü");
   const [workshopSettings, setWorkshopSettings] = useState<WorkshopSettings>(() => readWorkshopSettings(DEFAULT_FIRM_SETTINGS.username, DEFAULT_FIRM_SETTINGS));
-  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [workshopSettings.pdfGlassWhite]);
   const [glassPrices, setGlassPrices] = useState<GlassSupplierPrice[]>(() => readLocalGlassBundle(DEFAULT_FIRM_SETTINGS.username).prices);
   const [glassOrders, setGlassOrders] = useState<GlassOrder[]>(() => readLocalGlassBundle(DEFAULT_FIRM_SETTINGS.username).orders);
   const [glassPayments, setGlassPayments] = useState<GlassOrderPayment[]>(() => readLocalGlassBundle(DEFAULT_FIRM_SETTINGS.username).payments);
@@ -2152,6 +2165,7 @@ export default function App() {
   const [planFeatures, setPlanFeatures] = useState<Record<string, boolean> | null>(() => readPlanFeatures(`marhlab.tenant.${DEFAULT_FIRM_SETTINGS.username}.`));
   const hasFeature = (key: string) => !planFeatures || planFeatures[key] !== false;
   const brandLogo = hasFeature("branding") ? firmSettings.logoUrl : "";
+  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [workshopSettings.pdfGlassWhite, workshopSettings.pdfShowProjectFeatures, brandLogo]);
   const [exportBusy, setExportBusy] = useState(false);
   const [financeTab, setFinanceTab] = useState<FinanceTab>("overview");
   const [moneyIntent, setMoneyIntent] = useState<MoneyIntent | null>(null);
@@ -2373,16 +2387,23 @@ export default function App() {
   useEffect(() => {
     if (viewMode !== "member" || !tenantCloudReady || !cloudTenantId || !supabase) return;
     if (supportReadOnlyRef.current) return;
-    if (skipSnapshotSyncRef.current) {
-      skipSnapshotSyncRef.current = false;
-      return;
-    }
+    const skipOrdinarySnapshot = skipSnapshotSyncRef.current;
     const timer = window.setTimeout(() => {
-      void syncTenantSnapshot(cloudTenantId, firmSettings, customers, quotes, trash, financeEntries, financeCloudEnabled, deletedFinanceIds, readFinanceDeletionTimes(firmSettings.username), financeExtras);
-      void syncGlassCloud(cloudTenantId, { prices: glassPrices, orders: glassOrders, payments: glassPayments, workshop: workshopSettings }).then((ok) => { if (ok) setGlassCloudSupported(true); }).catch(() => undefined);
+      skipSnapshotSyncRef.current = false;
+      if (!skipOrdinarySnapshot) void syncTenantSnapshot(cloudTenantId, firmSettings, customers, quotes, trash, financeEntries, financeCloudEnabled, deletedFinanceIds, readFinanceDeletionTimes(firmSettings.username), financeExtras);
+      void syncGlassCloud(cloudTenantId, { prices: glassPrices, orders: glassOrders, payments: glassPayments, workshop: workshopSettings }).then((ok) => setGlassCloudSupported(ok)).catch(() => setGlassCloudSupported(false));
     }, 800);
     return () => window.clearTimeout(timer);
   }, [viewMode, tenantCloudReady, cloudTenantId, firmSettings, customers, quotes, trash, financeEntries, financeCloudEnabled, deletedFinanceIds, financeExtras, glassPrices, glassOrders, glassPayments, workshopSettings]);
+
+  // A queued critical glass action changes local cash/debt only when the server
+  // has acknowledged it; reconnect retrieves the actual settled rows.
+  useEffect(() => {
+    if (viewMode !== "member" || !supabase || !cloudTenantId || supportReadOnlyRef.current) return;
+    const refresh = () => { void flushCloudQueue().finally(() => setCloudRefreshToken(value => value + 1)); };
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, [viewMode, cloudTenantId]);
 
   const activeSeriesObj = useMemo(
     () => SYSTEM_SERIES.find((s) => s.id === selectedSeriesId) || SYSTEM_SERIES[0],
@@ -2464,7 +2485,7 @@ export default function App() {
     selectedArchiveCustomerId: selectedArchiveCustomer?.id || "", selectedCategory, facadeName, selectedSeriesId, widthCm, heightCm,
     panels, openingDirection, angleDeg, quantity, glassType, glassColor, aluminumColor, motorized, customUnitPrice, glassReferenceId, basketItems,
     discountPercent, vatIncluded, showValidity, validityDays, quoteTerms, siteCity, travelCost, teamSize, workDays, profitTier,
-    targetProfit, priceMode, siteMode, materialCostOverride, materialOverrideGeometry, refreshCostEstimate };
+    targetProfit, priceMode, siteMode, laborKind, materialCostOverride, materialOverrideGeometry, refreshCostEstimate };
   const draftSignature = JSON.stringify(draftValues);
   if (draftBaselineRef.current === null) draftBaselineRef.current = draftSignature;
   const draftIsDirty = draftBaselineRef.current !== draftSignature;
@@ -2482,7 +2503,7 @@ export default function App() {
       glassType: setGlassType, glassColor: setGlassColor, aluminumColor: setAluminumColor, motorized: setMotorized, customUnitPrice: setCustomUnitPrice, glassReferenceId: setGlassReferenceId,
       basketItems: setBasketItems, discountPercent: setDiscountPercent, vatIncluded: setVatIncluded, showValidity: setShowValidity,
       validityDays: setValidityDays, quoteTerms: setQuoteTerms, siteCity: setSiteCity, travelCost: setTravelCost, teamSize: setTeamSize,
-      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, priceMode: setPriceMode, siteMode: setSiteMode, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate };
+      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, priceMode: setPriceMode, siteMode: setSiteMode, laborKind: setLaborKind, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate };
     Object.entries(setters).forEach(([k, setter]) => { if (Object.prototype.hasOwnProperty.call(values, k)) setter(values[k]); });
     setSelectedArchiveCustomer(customers.find(c => c.id === values.selectedArchiveCustomerId) || null);
   };
@@ -2496,7 +2517,7 @@ export default function App() {
       glassColor: "Şeffaf+Füme", aluminumColor: "Antrasit Gri", motorized: system.mechType === "giyotin", customUnitPrice: system.defaultUnitPrice,
       basketItems: [], discountPercent: 0, vatIncluded: workshopSettings.vatOnProjects, showValidity: true, validityDays: 7,
       quoteTerms: firmSettings.termsTemplate, siteCity: firmSettings.cityTariffs?.[0]?.city || "Merkez", travelCost: 0, teamSize: 2,
-      workDays: 1, profitTier: "retail", targetProfit: 0, priceMode: "unit", siteMode: false, materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false });
+      workDays: 1, profitTier: "retail", targetProfit: 0, priceMode: "unit", siteMode: false, laborKind: "install", materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false });
     setSelectedArchiveCustomer(prefillCustomer || null);
     draftBaselineRef.current = null;
   };
@@ -2612,7 +2633,7 @@ export default function App() {
   };
   const calcQuoteTotals = (items, discount = 0, vat = false) => calcQuoteTotalsPure(items, discount, vat, firmSettings.vatRate);
 
-  const quoteTotalsOf = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, q?.vatRate ?? firmSettings.vatRate);
+  const quoteTotalsOf = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, resolveQuoteVatRate(q?.vatRate, firmSettings.vatRate));
   const quoteTotal = (q) => quoteTotalsOf(q).grandTotal;
   const openGlassOrderFromQuote = (quote) => {
     if (!quote?.id) return;
@@ -2635,9 +2656,10 @@ export default function App() {
     showToast(order.lines.some(line => line.widthMm > 0 && line.heightMm > 0) ? `${order.orderCode} tahmini ölçülerle oluşturuldu; üretim onayı gerekli.` : "Taslak açıldı; teklif ölçüleri geçersiz, elle kontrol edin.");
   };
 
+  const studioVatRate = resolveQuoteVatRate(quotes.find(q => q.id === editingQuoteId)?.vatRate, firmSettings.vatRate);
   const financialSummary = useMemo(() => {
-    return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, quotes.find(q => q.id === editingQuoteId)?.vatRate ?? firmSettings.vatRate);
-  }, [effectiveItems, discountPercent, vatIncluded, firmSettings.vatRate, quotes, editingQuoteId]);
+    return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, studioVatRate);
+  }, [effectiveItems, discountPercent, vatIncluded, studioVatRate]);
 
   const estimateSettings = {
     glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850),
@@ -2645,28 +2667,35 @@ export default function App() {
     dailyAllowance: Number(firmSettings.dailyAllowance || 0),
   };
   const materialGeometry = (items) => costSignature(items, { travelCost: 0, teamSize: 0, workDays: 0 });
+  const setQuoteLaborKind = (kind: LaborKind) => {
+    if (kind === laborKind) return;
+    setLaborKind(kind);
+    if (kind === "knockdown") { setTeamSize(0); setWorkDays(0); }
+    else if (!teamSize || !workDays) { setTeamSize(2); setWorkDays(1); }
+  };
   const currentMaterialGeometry = materialGeometry(effectiveItems);
   const invalidMaterialOverride = materialCostOverride !== null && (!Number.isFinite(materialCostOverride) || materialCostOverride <= 0 || materialOverrideGeometry !== currentMaterialGeometry);
   const savedQuoteCost = (q) => {
     const estimate = readCostEstimate(q?.costEstimate);
     return estimate && readCostEstimate(estimate, costSignature(q.items || [], {
-      travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), materialOverride: estimate.materialOverride,
+      travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), materialOverride: estimate.materialOverride, laborKind: estimate.laborKind ?? q.laborKind ?? "install",
     }));
   };
   const existingCostEstimate = savedQuoteCost(quotes.find(q => q.id === editingQuoteId));
   const studioCostSummary = studioProfit(effectiveItems, SYSTEM_SERIES, {
-    ...estimateSettings, travelCost, teamSize, workDays,
+    ...estimateSettings, travelCost, teamSize, workDays, laborKind,
     materialOverride: invalidMaterialOverride ? null : materialCostOverride,
   }, financialSummary, refreshCostEstimate ? undefined : existingCostEstimate);
 
+  const targetShortfall = priceMode === "target" && (!Number.isFinite(Number(targetProfit)) || Number(targetProfit) < 0 || !studioCostSummary.costValid || studioCostSummary.profit + 0.01 < Number(targetProfit));
   const applyTargetProfit = () => {
     if (invalidMaterialOverride) { showToast("Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.", "warning"); return; }
     if (effectiveItems.some(item => quoteItemFieldErrors(item).some(error => error.field !== "unitPrice"))) {
       showToast("Hedef kârı uygulamak için teklif kalemlerinin ölçü ve adetlerini kontrol edin.", "warning");
       return;
     }
-    if (![travelCost, teamSize, workDays, firmSettings.dailyAllowance].every(value => Number.isFinite(Number(value)) && Number(value) >= 0) || Number(teamSize) < 1 || Number(workDays) < 1) {
-      showToast("Yol ve ekip maliyeti, eleman sayısı ve montaj süresini kontrol edin.", "warning");
+    if (!studioCostSummary.costValid || (laborKind === "install" && (Number(teamSize) < 1 || Number(workDays) < 1))) {
+      showToast("Geçerli malzeme tarifeleri, ölçüler, işçilik ve saha giderleri gerekli. Doğrulanmış malzeme toplamı da girebilirsiniz.", "warning");
       return;
     }
     const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, Number(targetProfit), Number(discountPercent));
@@ -2711,20 +2740,22 @@ export default function App() {
   const approvedQuotes = useMemo(() => quotes.filter((q) => q.status === "approved"), [quotes]);
   // Ön muhasebe: tek kaynak. Onaylı teklifler "tahsilat bekleyen iş", giderler alacağı etkilemez.
   const projectedGlassEntries = useMemo(() => linkedGlassFinanceEntries(glassOrders, glassPayments, financeEntries as FinanceEntry[]), [glassOrders, glassPayments, financeEntries]);
-  const allFinanceEntries = useMemo(() => [...financeEntries as FinanceEntry[], ...projectedGlassEntries], [financeEntries, projectedGlassEntries]);
+  const effectiveLedger = useMemo(() => effectiveFinanceEntries(financeEntries as FinanceEntry[], financeExtras.cheques), [financeEntries,financeExtras.cheques]);
+  const allFinanceEntries = useMemo(() => [...effectiveLedger, ...projectedGlassEntries], [effectiveLedger, projectedGlassEntries]);
   const isLinkedGlassEntry = (id: string) => glassPayments.some(p => p.id === id && !p.isDeleted && glassPaymentAccountId(p));
   const todayDate = todayTR();
   const financeJobs = useMemo(() => approvedQuotes.map((quote) => {
     const totals = quoteTotalsOf(quote);
-    return { id: String(quote.id), orderCode: String(quote.orderCode || ""), customerName: String(quote.customerName || ""), total: totals.grandTotal, saleExVat: totals.grandTotal - totals.vatAmount, date: quote.date, projectTitle: quote.projectTitle || "" };
+    return { id: String(quote.id), orderCode: String(quote.orderCode || ""), customerName: String(quote.customerName || ""), total: totals.grandTotal, saleExVat: totals.grandTotal - totals.vatAmount, vatRate: !quote.vatIncluded ? null : isValidQuoteVatRate(quote.vatRate) ? Number(quote.vatRate) : undefined, date: quote.date, projectTitle: quote.projectTitle || "" };
   }), [approvedQuotes, firmSettings.vatRate]);
+  const activeFinanceInstallments = useMemo(() => collectibleInstallments(financeExtras.installments, financeJobs), [financeExtras.installments, financeJobs]);
   const issuedGlassCosts = useMemo(() => recordedGlassJobCosts(glassOrders, glassPrices, glassPayments), [glassOrders, glassPrices, glassPayments]);
   const financeCustomers = useMemo(() => customers.map((customer) => ({ id: String(customer.id), name: String(customer.name || "") })), [customers]);
   const receivables = useMemo(() => computeReceivables(financeJobs, allFinanceEntries, financeCustomers, issuedGlassCosts), [financeJobs, allFinanceEntries, financeCustomers, issuedGlassCosts]);
   const financeDefaultAccountId = defaultFinanceAccountId(firmSettings.username);
   const financeChequeAccountId = chequePortfolioId(firmSettings.username);
   const financeLockedUntil = String(firmSettings.financeLockedUntil || "");
-  const financeAccounts = useMemo(() => activeAccounts(financeExtras), [financeExtras]);
+  const financeAccounts = useMemo(() => activeAccounts(financeExtras,allFinanceEntries), [financeExtras,allFinanceEntries]);
   const financeBalances = useMemo(() => accountBalances(financeAccounts, allFinanceEntries, financeExtras.transfers, financeDefaultAccountId), [financeAccounts, allFinanceEntries, financeExtras.transfers, financeDefaultAccountId]);
   const overallReceivables = receivables.totalRemaining;
   const netCash = financeBalances.total;
@@ -2742,8 +2773,10 @@ export default function App() {
       orderCode: order.orderCode,
       customerName: order.customerName,
       jobName: order.jobName,
-      date: order.createdAt || order.updatedAt || order.deliveryDate,
-      amount: orderBalance(order, glassPrices, glassPayments).payable,
+      date: order.issuedAt || order.createdAt,
+      amount: hasRecordedGlassCost(order, glassPrices) ? orderBalance(order, glassPrices, glassPayments).payable : 0,
+      amountKnown: hasRecordedGlassCost(order, glassPrices),
+      dateKnown: Boolean(order.issuedAt),
       isDeleted: order.isDeleted,
     })),
   ), [quotes, allFinanceEntries, liveGlassOrders, glassPrices, glassPayments]);
@@ -3094,9 +3127,9 @@ export default function App() {
       projectTitle: projectTitle.trim() || activeSeriesObj.shortName,
       customerName: cleanCustomerName(customerName) || "Sayın Müşteri",
       customerPhone: persistPhone(customerPhone),
-      customerAddress: customerAddress.trim(), vatIncluded, vatRate: existing?.vatRate ?? firmSettings.vatRate,
+      customerAddress: customerAddress.trim(), vatIncluded, vatRate: studioVatRate,
       showValidity, validityDays, discountPercent: Number(discountPercent) || 0, terms: quoteTerms, items: itemsToSave,
-      siteCity, travelCost, teamSize, workDays, costEstimate: studioCostSummary.estimate,
+      siteCity, travelCost, teamSize, workDays, laborKind, costEstimate: studioCostSummary.estimate,
     }, targetStatus);
   };
 
@@ -3159,10 +3192,18 @@ export default function App() {
   });
   const quoteFieldError = (field: string) => quoteError(field) ? <p className="ml-field-error" id={`quote-error-${field}`}>{quoteError(field)}</p> : null;
 
+  const validateQuotePricing = () => {
+    let problem = "";
+    if (invalidMaterialOverride) problem = "Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.";
+    else if (!studioCostSummary.costValid || (laborKind === "install" && (teamSize < 1 || workDays < 1))) problem = "Geçerli malzeme tarifeleri, ölçüler ve işçilik gerekli.";
+    else if (!Number.isFinite(Number(discountPercent)) || Number(discountPercent)<0 || Number(discountPercent)>60) problem = "İskonto %0–60 aralığında olmalıdır.";
+    else if (targetShortfall) problem = "Hedef kâr değişti. Yeniden uygulayın veya birim fiyat moduna geçin.";
+    else if (vatIncluded && !isValidQuoteVatRate(firmSettings.vatRate) && !isValidQuoteVatRate(quotes.find(q => q.id === editingQuoteId)?.vatRate)) problem = "KDV oranını fiyatlandırma ayarlarında doğrulayın.";
+    if (problem) { setStudioStep(2); showToast(problem, "warning"); return false; }
+    return true;
+  };
   const saveQuote = () => {
-    if (!checkQuoteForm("save")) return;
-    if (invalidMaterialOverride) { setStudioStep(2); showToast("Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.", "warning"); return; }
-    if (![travelCost, teamSize, workDays, firmSettings.dailyAllowance].every(v => Number.isFinite(Number(v)) && Number(v) >= 0)) { setStudioStep(2); showToast("Yol ve ekip maliyeti, eleman sayısı ve süreyi kontrol edin.", "warning"); return; }
+    if (!checkQuoteForm("save") || !validateQuotePricing()) return;
     const { existing, contact } = currentQuoteContact();
     if (contact.error) return;
     const targetStatus = quoteStatusOnSave(existing);
@@ -3200,23 +3241,24 @@ export default function App() {
     openPdfPreview(quote);
   };
   const openCurrentInPdf = () => {
-    if (!checkQuoteForm("items")) return;
+    if (!checkQuoteForm("items") || !validateQuotePricing()) return;
     const previewObj = buildQuoteObject("preview");
     setPdfIncludePage2(false);
     openPdfPreview(previewObj);
   };
 
   const whatsappHref = (q) => pdfOutputMode === "site"
-    ? siteWhatsAppHref({ ...q, customerPhone: persistPhone(q.customerPhone) || q.customerPhone, deliveryDate: readQuoteDeliveryDate(q) }, firmSettings.companyName || "")
+    ? siteWhatsAppHref({ ...q, deliveryDate: readQuoteDeliveryDate(q) }, firmSettings.companyName || "", SITE_OUTPUT_CATALOG)
     : customerWhatsAppHref(q.customerPhone, formatCustomerQuoteWhatsApp(q, firmSettings.companyName, quoteTotal(q), Boolean(q.vatIncluded), calcQuoteTotalsPure(q.items || []).totalArea));
   const exportQuotePdfNow = async () => {
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
+      assertQuoteDocumentFits(document);
       if (!preparedPdf) {
         setPdfStatus("PDF hazırlanıyor…");
         const generation = pdfGenerationRef.current;
-        const result = await generateQuotePdf(pdfQuote?.orderCode);
+        const result = await generateQuotePdf(pdfDisplayQuote?.orderCode);
         if (generation !== pdfGenerationRef.current) { setPdfStatus("PDF ayarları değişti; yeniden hazırlayın."); return; }
         setPreparedPdf(result.file);
         setPdfStatus("PDF hazır. Paylaş veya indir düğmesini seçin.");
@@ -3226,7 +3268,9 @@ export default function App() {
       if (mode === "cancelled") { setPdfStatus("Paylaşım iptal edildi. PDF hâlâ hazır."); return; }
       setPdfStatus(mode === "shared" ? "PDF paylaşım ekranı tamamlandı." : "PDF indirildi. WhatsApp'ta belge olarak ekleyebilirsiniz.");
     } catch (error) {
-      setPdfStatus("PDF oluşturulamadı. Yazdır seçeneğini kullanın.");
+      setPdfStatus(quoteFlowOverflow(document).length
+        ? "A4 içeriği sığmıyor; PDF hazırlanmadı. Uzun alanları kısaltın veya ayrı teklif hazırlayın."
+        : "PDF oluşturulamadı. Yazdır seçeneğini kullanın.");
       reportAppDataIssue("Teklif PDF", error);
     } finally { setPdfBusy(false); }
   };
@@ -3286,7 +3330,7 @@ export default function App() {
     setSiteMode(false); setPriceMode("unit"); setProfitTier("retail"); setTargetProfit(0);
     setSiteCity(q.siteCity || firmSettings.cityTariffs?.[0]?.city || "Merkez");
     setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize ?? 2)); setWorkDays(Number(q.workDays ?? 1));
-    setRefreshCostEstimate(false); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
+    setRefreshCostEstimate(false); setLaborKind(q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install"); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
     setOrderCode(q.orderCode);
     setProjectTitle(q.projectTitle);
     setCustomerName(q.customerName);
@@ -3336,7 +3380,12 @@ export default function App() {
     showToast(`İş durumu "${stage}" olarak güncellendi.`);
   };
 
+  const cancelQuotePlan = (quote) => {
+    if (!quote) return;
+    setFinanceExtras(prev=>({...prev,installments:cancelJobInstallments(prev.installments, {id:String(quote.id),orderCode:String(quote.orderCode || "")},new Date().toISOString())}));
+  };
   const unapproveQuote = (quoteId) => {
+    cancelQuotePlan(quotes.find(q=>q.id===quoteId));
     setQuotes((prev) => prev.map((quote) => quote.id === quoteId ? { ...quote, status: "pending" } : quote));
     showToast("Teklif bekleyenlere alındı; müşteri alacağı güncellendi.");
   };
@@ -3344,8 +3393,9 @@ export default function App() {
   const moveQuoteToTrash = (quote) => {
     setConfirmDialog({
       title: "Teklifi Çöp Kutusuna Taşı",
-      message: `${quote.orderCode} (${quote.customerName}) silinsin mi?${quote.status === "approved" ? " İş tutarı ve alacak bakiyeden düşecektir." : ""}`,
+      message: `${quote.orderCode} (${quote.customerName}) silinsin mi?${quote.status === "approved" ? " İş tutarı ve alacak bakiyeden düşecektir. Açık tahsilat taksitleri iptal edilir, önceki mali hareketler korunur." : ""}`,
       onConfirm: () => {
+        cancelQuotePlan(quote);
         setQuotes((prev) => prev.filter((item) => item.id !== quote.id));
         setTrash((prev) => [...prev, { type: "quote", deletedAt: new Date().toISOString(), data: quote }]);
         showToast(`${quote.orderCode} çöp kutusuna taşındı; bakiye yenilendi.`);
@@ -3416,7 +3466,7 @@ export default function App() {
         recordFinanceDeletion(firmSettings.username, String(entry.id));
         // Recompute the affected plan from all surviving allocations (partial payments included).
         const planIds = [entry.installmentId, ...financeExtras.installments.filter(item=>item.paidEntryId===entry.id).map(item=>item.id)];
-        if (planIds.some(Boolean)) setFinanceExtras(prev=>({...prev,installments:reconcileInstallmentPayments(prev.installments,financeEntries.filter(item=>item.id!==entry.id),planIds,new Date().toISOString())}));
+        if (planIds.some(Boolean)) setFinanceExtras(prev=>({...prev,installments:reconcileInstallmentPayments(prev.installments,effectiveLedger.filter(item=>item.id!==entry.id),planIds,new Date().toISOString())}));
         if (entry.attachmentPath && financeReceipts) void financeReceipts.remove(entry.attachmentPath).catch(() => undefined);
         // Portföydeki bir çekin giriş kaydı silinirse çek de listeden kalkar.
         if (entry.chequeId) setFinanceExtras((prev) => ({ ...prev, cheques: prev.cheques.map((item) => item.id === entry.chequeId && item.entryId === entry.id ? { ...item, isDeleted: true, deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() } : item) }));
@@ -3428,23 +3478,38 @@ export default function App() {
   // Ön muhasebe: kayıt ekle/düzenle (Para Geldi / Para Çıktı formundan).
   const saveFinanceRecord = (entry: FinanceEntry, extra?: MoneyExtra) => {
     if (isLinkedGlassEntry(entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return false; }
+    let settledOriginalId="";
+    // Settling an issued cheque creates a dated realization without rewriting its historical issue.
+    if(extra?.cheque?.direction==="out"&&extra.cheque.status==="paid"){
+      const current=financeExtras.cheques.find(c=>c.id===extra.cheque!.id&&!c.isDeleted);
+      const original=current&&financeEntries.find(e=>e.id===current.entryId);
+      const prepared=current&&original&&buildOutgoingChequeSettlement(current,original,entry.date,entry.accountId||"",entry.updatedAt||new Date().toISOString());
+      if(!prepared || prepared.entry.id!==entry.id || !financeAccounts.some(a=>a.id===entry.accountId&&!a.isArchived&&!a.isDeleted&&a.id!==financeChequeAccountId)){
+        showToast("Çek/senet ödeme kaydı geçersiz veya daha önce kapatılmış.");return false;
+      }
+      settledOriginalId=original.id;
+      entry=prepared.entry; extra={cheque:prepared.cheque};
+    }
     const previous = financeEntries.find(item => item.id === entry.id);
+    // A legacy payment may be linked only by the plan's paidEntryId.
+    const legacyPlan=financeExtras.installments.find(i=>!i.isDeleted&&i.paidEntryId===(settledOriginalId||entry.id));
+    if(!entry.installmentId&&legacyPlan) entry={...entry,installmentId:legacyPlan.id};
     const isNew = !previous;
     if (isLocked(entry.date, financeLockedUntil) || (previous && isLocked(previous.date, financeLockedUntil))) { showToast("Bu tarih kapanmış döneme ait; kayıt kaydedilmedi."); return false; }
     if (entry.installmentId) {
       const installment = financeExtras.installments.find(item=>item.id===entry.installmentId);
       const reversal = entry.kind==="refund" && entry.category==="Karşılıksız çek/senet" && entry.chequeId;
-      if (!installment || installment.isDeleted || (installment.status==="cancelled" && !reversal)) { showToast("Bu taksit kapatılmış veya iptal edilmiş; kayıt kaydedilmedi."); return false; }
+      if (!installment || installment.isDeleted || ((installment.status==="cancelled" || !activeFinanceInstallments.some(item=>item.id===installment.id)) && !reversal && !settledOriginalId)) { showToast("Bu taksit kapatılmış veya iptal edilmiş; kayıt kaydedilmedi."); return false; }
       const directedAmount = (installment.direction==="in"?1:-1)*signedAmount(entry);
-      const limit = installmentRemaining(installment,financeEntries,entry.id);
+      const limit = installmentRemaining(installment,effectiveLedger,settledOriginalId||entry.id);
       // A genuine returned cheque is an explicit reversal, not an additional payment.
-      if ((!reversal && directedAmount<=0) || directedAmount>limit) { showToast("Taksit ödemesi doğru yönde ve kalan tutarı aşmadan yapılmalıdır."); return false; }
+      if ((!reversal && directedAmount<=0) || (!settledOriginalId&&directedAmount>limit)) { showToast("Taksit ödemesi doğru yönde ve kalan tutarı aşmadan yapılmalıdır."); return false; }
       if (previous?.installmentId && previous.installmentId!==entry.installmentId) { showToast("Bağlı taksit değiştirilemez."); return false; }
       entry = {...entry,quoteId:installment.quoteId || "",quoteCode:installment.quoteCode || "",customerName:installment.customerName,customerId:installment.customerId || entry.customerId || ""};
     }
     if (previous?.chequeId) {
       const cheque = financeExtras.cheques.find(c=>c.id===previous.chequeId&&!c.isDeleted);
-      if (cheque && (cheque.status !== "portfolio" || previous.amount !== entry.amount || previous.kind !== entry.kind || previous.paymentMethod !== entry.paymentMethod)) { showToast("Çek/senet bağlı hareketinin tutarı, türü veya ödeme şekli buradan değiştirilemez. Çek/senet kaydını kontrol edin."); return false; }
+      if (cheque && (cheque.status !== "portfolio" || chequeEntryFieldsChanged(previous,entry))) { showToast("Çek/senet bağlı mali bilgiler burada değiştirilemez. Çek/senet kaydını kontrol edin."); return false; }
     }
     if (extra?.cheque) {
       const cheque = extra.cheque;
@@ -3459,9 +3524,9 @@ export default function App() {
       const normalized = normalizeFinanceEntry(entry);
       return prev.some((item) => item.id === entry.id) ? prev.map((item) => item.id === entry.id ? normalized : item) : [normalized, ...prev];
     });
-    const planIds = [entry.installmentId, previous?.installmentId, ...financeExtras.installments.filter(item=>item.paidEntryId===entry.id).map(item=>item.id)];
+    const planIds = [entry.installmentId, previous?.installmentId, legacyPlan?.id, ...financeExtras.installments.filter(item=>item.paidEntryId===entry.id).map(item=>item.id)];
     if (planIds.some(Boolean)) {
-      const nextEntries = [...financeEntries.filter(item=>item.id!==entry.id),normalizeFinanceEntry(entry)];
+      const nextEntries = [...effectiveLedger.filter(item=>item.id!==entry.id&&item.id!==settledOriginalId),normalizeFinanceEntry(entry)];
       setFinanceExtras(prev=>({...prev,installments:reconcileInstallmentPayments(prev.installments,nextEntries,planIds,new Date().toISOString())}));
     }
     setMoneyIntent(null);
@@ -3557,14 +3622,60 @@ export default function App() {
     }
   };
 
+  const pdfEffectiveVatRate = resolveQuoteVatRate(pdfQuote?.vatRate, firmSettings.vatRate);
   const pdfTotals = useMemo(() => {
     if (!pdfQuote) return null;
-    return calcQuoteTotalsPure(Array.isArray(pdfQuote.items) ? pdfQuote.items : [], pdfQuote.discountPercent, pdfQuote.vatIncluded, pdfQuote.vatRate ?? firmSettings.vatRate);
-  }, [pdfQuote, firmSettings.vatRate]);
+    return calcQuoteTotalsPure(Array.isArray(pdfQuote.items) ? pdfQuote.items : [], pdfQuote.discountPercent, pdfQuote.vatIncluded, pdfEffectiveVatRate);
+  }, [pdfQuote, pdfEffectiveVatRate]);
+  const pdfIsSite = pdfOutputMode === "site";
+  const pdfDisplayQuote = useMemo(() => !pdfQuote ? null : pdfIsSite
+    ? projectSiteQuote({ ...pdfQuote, deliveryDate: readQuoteDeliveryDate(pdfQuote) }, SITE_OUTPUT_CATALOG)
+    : pdfQuote, [pdfQuote, pdfIsSite]);
+  const pdfCompany = useMemo(() => pdfIsSite ? {
+    companyName: siteIdentity(firmSettings.companyName, "Cametrik"),
+    ownerName: siteIdentity(firmSettings.ownerName),
+    phone: siteIdentity(formatPhoneDisplay(firmSettings.phone) || firmSettings.phone),
+    address: siteIdentity(firmSettings.address),
+    watermarkText: siteIdentity(firmSettings.companyName, "Cametrik"),
+  } : {
+    companyName: firmSettings.companyName, ownerName: firmSettings.ownerName,
+    phone: formatPhoneDisplay(firmSettings.phone) || firmSettings.phone, address: firmSettings.address,
+    watermarkText: firmSettings.watermarkText || firmSettings.companyName,
+  }, [pdfIsSite, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.watermarkText]);
+  const pdfPages = useMemo(() => !pdfDisplayQuote ? [] : planQuoteDocument<ReturnType<typeof normalizeQuoteItem>>(
+    Array.isArray(pdfDisplayQuote.items) ? pdfDisplayQuote.items : [],
+    pdfIsSite ? "" : normalizeQuoteTerms(pdfQuote?.terms), pdfIncludePage2, pdfIsSite,
+  ), [pdfDisplayQuote, pdfQuote, pdfIncludePage2, pdfIsSite]);
+  const [pdfOverflowPages, setPdfOverflowPages] = useState<number[]>([]);
+  useEffect(() => {
+    if (!pdfQuote) { setPdfOverflowPages([]); return; }
+    const update = () => {
+      const bad = quoteFlowOverflow(document);
+      setPdfOverflowPages(previous => previous.join(",") === bad.join(",") ? previous : bad);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    document.querySelectorAll("#a4-print-root .a4-sheet, #a4-print-root [data-quote-flow]").forEach(node => observer.observe(node));
+    window.addEventListener("resize", update);
+    let active = true;
+    void document.fonts?.ready.then(() => { if (active) update(); });
+    // Native Ctrl+P must not silently produce a clipped quote either.
+    const before = () => {
+      const modal = document.querySelector(".print-modal-shell");
+      if (quoteFlowOverflow(document).length) modal?.setAttribute("data-quote-print-invalid", "true");
+    };
+    const after = () => document.querySelector(".print-modal-shell")?.removeAttribute("data-quote-print-invalid");
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => {
+      active = false; observer.disconnect(); window.removeEventListener("resize", update);
+      window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); after();
+    };
+  }, [pdfQuote, pdfPages, pdfCompany, pdfShowWatermark, pdfShowUnitPrices, workshopSettings.pdfShowProjectFeatures, workshopSettings.pdfGlassWhite, firmSettings.showClassicSignatures, brandLogo]);
 
   const activeShowcase = SHOWCASE_SYSTEMS[showcaseIndex] || SHOWCASE_SYSTEMS[0];
   const quoteProfitOf = (q) => studioProfit(Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, {
-    ...estimateSettings, travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1),
+    ...estimateSettings, travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), laborKind: q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install",
     materialOverride: savedQuoteCost(q)?.materialOverride ?? null,
   }, quoteTotalsOf(q), savedQuoteCost(q));
   const visibleQuoteList = (fallbackStatus: "pending" | "approved") => {
@@ -3597,10 +3708,10 @@ export default function App() {
           }
           html, body {
             width: 210mm !important;
-            height: ${pdfIncludePage2 ? "auto" : "297mm"} !important;
+            height: ${pdfPages.length > 1 ? "auto" : "297mm"} !important;
             margin: 0 !important;
             padding: 0 !important;
-            overflow: ${pdfIncludePage2 ? "visible" : "hidden"} !important;
+            overflow: ${pdfPages.length > 1 ? "visible" : "hidden"} !important;
             background: #ffffff !important;
           }
           .no-print {
@@ -3643,8 +3754,8 @@ export default function App() {
             overflow: hidden !important;
             page-break-inside: avoid !important;
             break-inside: avoid !important;
-            page-break-after: ${pdfIncludePage2 ? "auto" : "avoid"} !important;
-            break-after: ${pdfIncludePage2 ? "auto" : "avoid"} !important;
+            page-break-after: ${pdfPages.length > 1 ? "auto" : "avoid"} !important;
+            break-after: ${pdfPages.length > 1 ? "auto" : "avoid"} !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -3982,7 +4093,7 @@ export default function App() {
                     <div className="member-home-kpis" role="group" aria-label="Özet göstergeler">
                       <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("pending")}><span>{HOME_KPIS[0].label}</span><b>{homeGlance.pendingCount}</b><em>{formatMoney(homeGlance.pendingTotal)}</em></button>
                       {financeEnabled && <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("accounting")}><span>{HOME_KPIS[1].label}</span><b>{formatMoney(homeGlance.monthIncome)}</b><em>Bugün {formatMoney(homeGlance.todayIncome)}</em></button>}
-                      {financeEnabled && <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("accounting")}><span>{HOME_KPIS[2].label}</span><b>{formatMoney(overallReceivables)}</b><em>{receivables.open.length} işte tahsilat bekliyor</em></button>}
+                      {financeEnabled && <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("accounting")}><span>{HOME_KPIS[2].label}</span><b>{formatMoney(overallReceivables)}</b><em>{receivables.open.length} işte tahsilat bekliyor{receivables.totalRemaining > receivables.totalJobRemaining ? " • diğer cari alacaklar dahil" : ""}</em></button>}
                       <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("glass")}><span>{HOME_KPIS[3].label}</span><b>{formatMoney(glassDebt)}</b><em>{unknownGlassDebt ? unknownGlassDebt + " sipariş fiyatı doğrulanmadı" : liveGlassOrders.length + " cam siparişi"}</em></button>
                     </div>
                   )}
@@ -3999,7 +4110,7 @@ export default function App() {
                         <li key={item.id} className="member-home-activity-row">
                           <span className="member-home-activity-ic" aria-hidden="true">{item.kind === "income" ? <WalletCards className="w-3.5 h-3.5" /> : item.kind === "expense" ? <ArrowLeft className="w-3.5 h-3.5 rotate-[-45deg]" /> : item.kind === "quote-approved" ? <CheckCircle2 className="w-3.5 h-3.5" /> : item.kind === "glass-order" ? <Layers className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}</span>
                           <span className="member-home-activity-main"><strong>{item.title}</strong><small>{item.detail} • {relativeDayLabel(item.date)}</small></span>
-                          <span className="member-home-activity-amt">{item.kind === "expense" ? "−" : item.kind === "income" ? "+" : ""}{formatMoney(item.amount)}</span>
+                          <span className="member-home-activity-amt">{item.kind === "expense" ? "−" : item.kind === "income" ? "+" : ""}{item.amountKnown === false ? "Fiyat doğrulanmalı" : formatMoney(item.amount)}</span>
                         </li>
                       ))}
                     </ul>
@@ -4207,7 +4318,7 @@ export default function App() {
                       <span className="text-[11px] text-slate-400">
                         Tahmini malzeme (fire dahil):{" "}
                         <strong className="text-slate-200">
-                          ₺{(estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100)).toLocaleString("tr-TR", {maximumFractionDigits: 2})}/m²
+                          {(() => { const value = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100); return Number.isFinite(value) && value > 0 ? "₺" + value.toLocaleString("tr-TR", {maximumFractionDigits: 2}) + "/m²" : "Tarifeyi doğrulayın"; })()}
                         </strong>
                       </span>
                     </div>
@@ -4385,9 +4496,13 @@ export default function App() {
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {(["dealer", "knockdown", "retail"] as ProfitTier[]).map((tier) => (
                             <button key={tier} type="button" onClick={() => {
-                              setProfitTier(tier);
-                              const cost = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100);
-                              setCustomUnitPrice(applyProfitMargin(cost, profitPctForTier(workshopSettings, tier)));
+                              const kind = tier === "knockdown" ? "knockdown" : "install";
+                              const base = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100);
+                              const area = Number(widthCm) * Number(heightCm) / 10000;
+                              if (!Number.isFinite(base) || base <= 0 || !(area > 0)) { showToast("Ölçüleri ve geçerli malzeme tarifelerini doğrulayın.", "warning"); return; }
+                              const labor = calcLaborCost(workshopSettings, kind, area, 2 * (Number(widthCm) + Number(heightCm)) / 100) / area;
+                              setProfitTier(tier); setQuoteLaborKind(kind);
+                              setCustomUnitPrice(applyProfitMargin(base + labor, profitPctForTier(workshopSettings, tier)));
                             }} className={`rounded-lg px-2 py-1 text-[10px] font-bold border ${profitTier === tier ? "bg-amber-500 text-slate-950 border-amber-400" : "bg-slate-950 text-slate-300 border-slate-700"}`}>
                               {tier === "dealer" ? "Bayi" : tier === "knockdown" ? "Demonte" : "Perakende"} %{profitPctForTier(workshopSettings, tier)}
                             </button>
@@ -4475,15 +4590,16 @@ export default function App() {
                   </section>
                   <section className="ml-studio-step" aria-label="Fiyat ve teklif" hidden={studioStep !== 2}>
                   <details className="ml-disclosure"><summary>İç maliyet, ekip ve kâr analizi</summary>
-                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye, işçilik ve hedef kâr</h3><button onClick={()=>setSiteMode(!siteMode)} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Montaj Süresi (Gün)<NumericInput min="1" value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Hesaplanan işçilik <div className="mt-2 text-sm font-bold text-sky-300">₺{studioCostSummary.team.toLocaleString("tr-TR")}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Tahmini Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef tahmini kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300" aria-label="Teklif kâr tahmini">Toplam iç maliyet ₺{studioCostSummary.totalCost.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Tahmini kâr ₺{studioCostSummary.profit.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Marj %{studioCostSummary.marginPct.toFixed(1)} <span className="text-slate-500">(KDV hariç; müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<><p className="text-xs text-slate-400">Hedef, tahmini toplam maliyet üzerinden iskonto sonrası ve KDV hariç uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p><button type="button" onClick={applyTargetProfit} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button></>}</div></div>
+                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye, işçilik ve hedef kâr</h3><button onClick={()=>setSiteMode(!siteMode)} aria-pressed={siteMode} type="button" className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><label className="block text-xs text-slate-300">İşçilik türü<select className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2" value={laborKind} onChange={e=>setQuoteLaborKind(e.target.value as LaborKind)}><option value="install">Montajlı</option><option value="knockdown">Demonte / montajsız</option></select></label><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min={laborKind==="knockdown"?0:1} step="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Saha Süresi (Gün)<NumericInput min={laborKind==="knockdown"?0:1} value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Hesaplanan işçilik <div className="mt-2 text-sm font-bold text-sky-300">{studioCostSummary.costValid ? "₺"+studioCostSummary.team.toLocaleString("tr-TR") : "Hesaplanamadı"}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Tahmini Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef tahmini kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300" aria-label="Teklif kâr tahmini">{studioCostSummary.costValid ? `Toplam iç maliyet ₺${studioCostSummary.totalCost.toLocaleString("tr-TR",{maximumFractionDigits:0})} • Tahmini kâr ₺${studioCostSummary.profit.toLocaleString("tr-TR",{maximumFractionDigits:0})} • Marj %${(Number.isFinite(studioCostSummary.marginPct) ? studioCostSummary.marginPct.toFixed(1) : "—")}` : "Maliyet hesaplanamadı; girdileri doğrulayın."} <span className="text-slate-500">(KDV hariç; müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<><p className="text-xs text-slate-400">Hedef, tahmini toplam maliyet üzerinden iskonto sonrası ve KDV hariç uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p><button type="button" onClick={applyTargetProfit} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button>{targetShortfall && <p role="alert" className="ml-field-error">Hedefe ulaşılmadı; fiyatı yeniden uygulayın veya birim fiyat moduna geçin.</p>}</>}</div></div>
                   <section className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-2" aria-label="Maliyet varsayımı">
                     <h3 className="text-sm font-bold text-white">Malzeme maliyeti (KDV hariç)</h3>
-                    <p className="text-xs text-slate-400">Varsayılan model; seri, cam, motor, profil farkı ve fire için yaklaşık tarife kullanır. Gerçek alış fiyatı değildir. Seri baz tutarınız zaten bu kalemleri içeriyorsa, toplam malzeme tutarını elle girin.</p>
+                    {!siteMode && <p className="text-xs text-slate-400">Varsayılan model; seri, cam, motor, profil farkı ve fire için yaklaşık tarife kullanır. Gerçek alış fiyatı değildir. Seri baz tutarınız zaten bu kalemleri içeriyorsa, toplam malzeme tutarını elle girin.</p>}
                     <label className="block text-xs text-slate-300">Doğrulanmış malzeme toplamı, fire dahil (₺) · isteğe bağlı
                       <NumericInput value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder="Boş: otomatik tahmin" aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
                     </label>
-                    {invalidMaterialOverride && <p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>}
-                    <p className="text-xs text-slate-400">İşçilik: girilen ekip tutarı ile montaj tarifesinden yüksek olanı kullanılır; ikisi tekrar toplanmaz. Yol ayrıca eklenir.</p>
+                    {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
+                    {laborKind === "knockdown" && workshopSettings.knockdownLaborPerM2 === 0 && workshopSettings.knockdownLaborPerMtul === 0 && <p className="text-xs text-amber-300" role="status">Demonte işçilik tarifesi sıfır. Atölye ayarlarından gerçek maliyeti doğrulayın.</p>}
+                    <p className="text-xs text-slate-400">{laborKind === "knockdown" ? "Demonte atölye işçiliği ve varsa saha ekip gideri ayrı toplanır. Yol ayrıca eklenir." : "İşçilik: girilen ekip tutarı ile montaj tarifesinden yüksek olanı kullanılır; ikisi tekrar toplanmaz. Yol ayrıca eklenir."}</p>
                     {studioCostSummary.fromSavedEstimate ? <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-slate-400">Kayıtlı maliyet tahmini korunuyor.</span><button type="button" className="cf-ghost" onClick={() => setRefreshCostEstimate(true)}>Güncel tarifeyle hesapla</button></div> : <p className="text-xs text-slate-400">{editingQuoteId ? "Bu maliyet güncel girdilerden tahmin edilmektedir. Kaydettiğinizde teklif revizyonuna işlenir." : "Maliyet tahmini teklif kaydına işlenir; sonraki tarife değişiklikleri eski teklifi değiştirmez."}</p>}
                   </section>
                   {(() => {
@@ -4495,12 +4611,12 @@ export default function App() {
                     const tl = (value) => Number(value).toLocaleString("tr-TR", { maximumFractionDigits: 0 });
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
                       <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
-                      <p className="text-[11px] text-slate-300">Saha gideri (Yol + Ekip): ₺{tl(yol)} + ₺{tl(ekip)} = ₺{tl(sahaToplam)}</p>
-                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: ₺{tl(malzeme)} (malzeme{studioCostSummary.materialOverride === null ? " + fire" : ", doğrulanmış toplam"}) + ₺{tl(sahaToplam)} (saha) = ₺{tl(toplamIcMaliyet)}</p>
+                      <p className="text-[11px] text-slate-300">İşçilik ve yol toplamı: {studioCostSummary.costValid ? `₺${tl(yol)} + ₺${tl(ekip)} = ₺${tl(sahaToplam)}` : "Hesaplanamadı"}</p>
+                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: {studioCostSummary.costValid ? `₺${tl(malzeme)} (malzeme${studioCostSummary.materialOverride === null ? " + fire" : ", doğrulanmış toplam"}) + ₺${tl(sahaToplam)} (işçilik/yol) = ₺${tl(toplamIcMaliyet)}` : "Geçerli maliyet gerekli"}</p>
                       <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
                       <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
-                      <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): ₺{tl(netKar)}</p>
-                      {referencePlan && referenceCost && <section className="ml-measure-review space-y-2" aria-label="Belge referanslı malzeme analizi">
+                      <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): {studioCostSummary.costValid ? "₺"+tl(netKar) : "Hesaplanamadı"}</p>
+                      {!siteMode && referencePlan && referenceCost && <section className="ml-measure-review space-y-2" aria-label="Belge referanslı malzeme analizi">
                         <strong>Referanslı malzeme analizi</strong>
                         <p>Yalnızca seçilen belge ebatları. Cam maliyeti yuvarlanmamış net alandan hesaplanır; alüminyum kg değerleri sipariş belgesindeki yuvarlanmış ağırlıklardan tahmin edilir.</p>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -4525,7 +4641,7 @@ export default function App() {
                       <IOSSwitch
                         checked={vatIncluded}
                         onChange={setVatIncluded}
-                        label={`KDV Dahil Hesapla (%${quotes.find(q => q.id === editingQuoteId)?.vatRate ?? firmSettings.vatRate})`}
+                        label={`KDV Dahil Hesapla (%${studioVatRate})`}
                       />
                     </div>
 
@@ -4625,7 +4741,7 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition shadow-lg shadow-amber-500/20"
                       >
                         <Printer className="w-3.5 h-3.5" />
-                        Tek Sayfa A4 PDF Aç / Yazdır
+                        A4 PDF Aç / Yazdır
                       </button>
                     </div>
 
@@ -4745,7 +4861,7 @@ export default function App() {
                   glassPayments={glassPayments}
                   vatRate={Number(firmSettings.vatRate ?? 20)}
                   receivables={receivables.jobs.map((item) => ({ customerName: item.job.customerName, quoteCode: item.job.orderCode, remaining: item.remaining, date: item.job.date, deliveryDate: readQuoteDeliveryDate(quotes.find((quote) => String(quote.id) === String(item.job.id)) || {}) }))}
-                  installments={financeExtras.installments}
+                  installments={activeFinanceInstallments}
                   formatMoney={formatMoney}
                 />
               </Suspense>
@@ -4798,7 +4914,29 @@ export default function App() {
                   onPrices={setGlassPrices}
                   onOrders={setGlassOrders}
                   onPayments={setGlassPayments}
-                  accounts={financeEnabled ? financeAccounts.filter(a => !a.isArchived && (a.type === "cash" || a.type === "bank")) : []}
+                  onCommitOrder={supabase ? async (order) => {
+                    if (!cloudTenantId || supportReadOnlyRef.current || viewMode !== "member") return false;
+                    const context = glassCommitContext.current;
+                    const confirmed = await commitGlassOrderCloud(cloudTenantId, order);
+                    const currentSession = readAppSession();
+                    if (glassCommitContext.current !== context || supportReadOnlyRef.current ||
+                        currentSession?.username !== glassSession?.username || currentSession?.at !== glassSession?.at) return false;
+                    if (!confirmed) { setGlassCloudSupported(false); return false; }
+                    setGlassOrders(rows => rows.some(row => row.id === confirmed.id) ? rows.map(row => row.id === confirmed.id ? confirmed : row) : [confirmed, ...rows]);
+                    return true;
+                  } : undefined}
+                  onCommitPayment={supabase ? async (payment) => {
+                    if (!cloudTenantId || supportReadOnlyRef.current || viewMode !== "member") return false;
+                    const context = glassCommitContext.current;
+                    const confirmed = await commitGlassPaymentCloud(cloudTenantId, payment);
+                    const currentSession = readAppSession();
+                    if (glassCommitContext.current !== context || supportReadOnlyRef.current ||
+                        currentSession?.username !== glassSession?.username || currentSession?.at !== glassSession?.at) return false;
+                    if (!confirmed) { setGlassCloudSupported(false); return false; }
+                    setGlassPayments(rows => rows.some(row => row.id === confirmed.id) ? rows.map(row => row.id === confirmed.id ? confirmed : row) : [confirmed, ...rows]);
+                    return true;
+                  } : undefined}
+                  accounts={financeEnabled ? financeAccounts.filter(a => !a.isArchived && !a.isDeleted && a.id !== financeChequeAccountId && (a.type === "cash" || a.type === "bank")) : []}
                   today={todayDate} lockedUntil={financeLockedUntil}
                   confirm={(options) => setConfirmDialog(options)}
                   showToast={showToast}
@@ -4845,7 +4983,7 @@ export default function App() {
                         </div>
                         <div className="ml-record-quick">{!approved && <button type="button" onClick={() => setConfirmDialog({title:"Müşteri teklifi onayladı mı?",message:`${q.orderCode} onaylanan işlere taşınacak; müşteri alacağı oluşacak. Üretim ölçüsü onayı ayrı bir adımdır.`,confirmLabel:"Evet, onayla",positive:true,onConfirm:()=>approvePendingQuote(q.id)})} className="cf-primary"><CheckCircle2 className="w-4 h-4" /> Onayla</button>}{approved && <span>{q.productionStage || "Üretimde"}</span>}<button type="button" className="cf-ghost" onClick={() => openCustomerQuotePdf(q)}>Teklif PDF</button></div>
                         <details className="ml-disclosure ml-record-detail"><summary>Proje detayları ve işlemler</summary>
-                        <QuoteMoney total={quoteTotal(q)} net={profit.profit} marginPct={profit.marginPct} saved={profit.fromSavedEstimate} />
+                        <QuoteMoney total={quoteTotal(q)} net={profit.profit} marginPct={profit.marginPct} saved={profit.fromSavedEstimate} valid={profit.costValid} />
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" aria-label="Proje belgeleri">
                           <button type="button" onClick={() => openCustomerQuotePdf(q)} className="forms-doc forms-doc-customer"><FileText className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Teklif Formu</strong><span className="block text-[11px] text-slate-400">Müşteri · PDF / paylaş</span></button>
                           <button type="button" disabled={!access.glass} onClick={() => openGlassOrderFromQuote(q)} className="forms-doc"><Layers className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Camcı Formu</strong><span className="block text-[11px] text-slate-400">{glass ? `${glass.orderCode} · ${glass.orderStatus === "received" ? "Teslim alındı" : glass.orderStatus === "ordered" ? "Sipariş verildi" : "Taslak"}` : approved ? "Camcı · Taslak oluştur" : "Onay sonrası açılır"}</span></button>
@@ -4859,7 +4997,7 @@ export default function App() {
                             {financeEnabled && (jobStatusById.get(String(q.id))?.done ? <span className="text-xs font-bold text-emerald-300">Tahsil edildi</span> : <button type="button" onClick={() => setMoneyIntent({ direction: "in", quoteId: String(q.id) })} className="cf-ghost"><WalletCards className="w-3.5 h-3.5" /> Tahsilat ekle</button>)}
                             <select aria-label="İşin üretim aşaması" value={q.productionStage || "Üretimde"} onChange={e => updateProductionStage(q.id,e.target.value)} className="rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-slate-200">{PRODUCTION_STAGES.map(stage => <option key={stage}>{stage}</option>)}</select>
                             <button type="button" onClick={() => resetForNewQuote({name:q.customerName, phone:q.customerPhone, addresses:q.customerAddress?[q.customerAddress]:[]})} className="cf-ghost"><Copy className="w-3.5 h-3.5" /> Aynı müşteriye yeni teklif</button>
-                            <button type="button" onClick={() => setConfirmDialog({title:"Onayı kaldır?",message:"Teklif bekleyenlere alınacak, müşteri alacağı yeniden hesaplanacak. Mevcut cam siparişi silinmez.",confirmLabel:"Bekleyene al",onConfirm:()=>unapproveQuote(q.id)})} className="cf-ghost text-amber-300">Onayı kaldır</button>
+                            <button type="button" onClick={() => setConfirmDialog({title:"Onayı kaldır?",message:"Teklif bekleyenlere alınacak, müşteri alacağı yeniden hesaplanacak. Açık tahsilat taksitleri iptal edilir, kayıtlı ödemeler ve mevcut cam siparişi korunur.",confirmLabel:"Bekleyene al",onConfirm:()=>unapproveQuote(q.id)})} className="cf-ghost text-amber-300">Onayı kaldır</button>
                           </>}
                           <button type="button" onClick={() => moveQuoteToTrash(q)} className="cf-ghost text-rose-400" aria-label={`${q.orderCode} çöp kutusuna taşı`}><Trash2 className="w-3.5 h-3.5" /> Sil</button>
                         </div>
@@ -5006,11 +5144,11 @@ export default function App() {
 
             {memberTab === "accounting" && <Suspense fallback={<FinanceChunkFallback />}>{financeEnabled ? (
               <FinanceModule
-                entries={allFinanceEntries} extras={financeExtras} jobs={financeJobs} customers={financeCustomers} receivables={receivables} glassDebt={glassDebt} unknownGlassDebt={unknownGlassDebt}
+                entries={allFinanceEntries} extras={{...financeExtras,installments:activeFinanceInstallments}} jobs={financeJobs} customers={financeCustomers} receivables={receivables} glassDebt={glassDebt} unknownGlassDebt={unknownGlassDebt}
                 accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
                 company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }}
                 vatEnabled={Boolean(firmSettings.financeVatEnabled)} defaultVatRate={Number(firmSettings.financeDefaultVatRate ?? 20)} today={todayDate} receipts={financeReceipts}
-                onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} onSaveEntry={(entry) => saveFinanceRecord(entry)}
+                onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} onSaveEntry={(entry, extra) => saveFinanceRecord(entry, extra)}
                 onUpdateExtras={updateFinanceExtras} onUpdateSettings={updateFinanceSettings} onOpenStatement={openFinanceStatement}
                 showToast={showToast} confirm={(options) => setConfirmDialog(options)} tab={financeTab} onTabChange={setFinanceTab}
                 chequeAccountId={financeChequeAccountId} lockedUntil={financeLockedUntil} receiptPrefix={String(firmSettings.financeReceiptPrefix || "MKB")}
@@ -5146,7 +5284,7 @@ export default function App() {
 
                 </section>
                 <section className="ml-settings-panel" hidden={memberSettingsSection !== "pricing"} aria-label="Fiyatlandırma">
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4"><div className="flex justify-between items-center"><h3 className="text-sm font-bold text-amber-400">Şehir Tarifeleri & Ekip Maliyeti</h3><button type="button" onClick={() => setFirmSettings(v => ({...v, cityTariffs:[...(v.cityTariffs||[]),{city:"",unitPrice:0,travel:0}]}))} className="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-bold">+ Şehir Ekle</button></div>{(firmSettings.cityTariffs||[]).map((t,i)=><div key={i} className="grid grid-cols-1 sm:grid-cols-3 gap-2"><input aria-label={"Şehir " + (i+1)} placeholder="Şehir" value={t.city} onChange={e=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,city:e.target.value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/><NumericInput aria-label={"Baz fiyat " + (i+1)} placeholder="Baz ₺/m²" value={t.unitPrice} onChange={(value)=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,unitPrice:value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/><NumericInput aria-label={"Yol maliyeti " + (i+1)} placeholder="Gidiş-dönüş yol ₺" value={t.travel} onChange={(value)=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,travel:value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/></div>)}<label className="text-xs text-slate-300">Günlük eleman harcırahı (yevmiye + konaklama + yemek) ₺ <NumericInput value={firmSettings.dailyAllowance||0} onChange={(value)=>setFirmSettings(v=>({...v,dailyAllowance:value}))} className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/></label></div>
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4"><div className="flex justify-between items-center"><h3 className="text-sm font-bold text-amber-400">Şehir Tarifeleri & Ekip Maliyeti</h3><button type="button" onClick={() => setFirmSettings(v => ({...v, cityTariffs:[...(v.cityTariffs||[]),{city:"",unitPrice:0,travel:0}]}))} className="px-3 py-1.5 rounded-lg bg-sky-500 text-slate-950 text-xs font-bold">+ Şehir Ekle</button></div>{(firmSettings.cityTariffs||[]).map((t,i)=><div key={i} className="grid grid-cols-1 sm:grid-cols-3 gap-2"><input aria-label={"Şehir " + (i+1)} placeholder="Şehir" value={t.city} onChange={e=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,city:e.target.value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/><ValidatedNumberInput label={"Baz fiyat " + (i+1)} min={0} value={t.unitPrice} onChange={(value)=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,unitPrice:value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/><ValidatedNumberInput label={"Yol maliyeti " + (i+1)} min={0} value={t.travel} onChange={(value)=>setFirmSettings(v=>({...v,cityTariffs:v.cityTariffs.map((x,n)=>n===i?{...x,travel:value}:x)}))} className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/></div>)}<label className="text-xs text-slate-300">Günlük eleman harcırahı (yevmiye + konaklama + yemek) ₺ <ValidatedNumberInput label="Günlük eleman harcırahı (₺)" min={0} value={firmSettings.dailyAllowance??0} onChange={(value)=>setFirmSettings(v=>({...v,dailyAllowance:value}))} className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"/></label></div>
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
                     <div className="text-xs font-bold text-amber-400 uppercase">
                       Alüminyum Kg Fiyatı, Kâr Oranı &amp; KDV
@@ -5156,24 +5294,14 @@ export default function App() {
                         <label className="block text-[11px] text-slate-400 mb-1">
                           Alüminyum Kg (₺)
                         </label>
-                        <input
-                          type="number"
-                          aria-label="Alüminyum Kg (₺)" value={firmSettings.aluminumKgPrice}
-                          onChange={(e) =>
-                            setFirmSettings((prev) => ({
-                              ...prev,
-                              aluminumKgPrice: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                        />
+                        <ValidatedNumberInput label="Alüminyum Kg (₺)" value={firmSettings.aluminumKgPrice} min={0.01} onChange={value => setFirmSettings(prev => ({...prev, aluminumKgPrice:value}))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white" />
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
                           Cam m² Fiyatı (₺)
                         </label>
-                        <NumericInput
-                          aria-label="Cam m² Fiyatı (₺)" value={firmSettings.glassPricePerM2 ?? 850}
+                        <ValidatedNumberInput
+                          label="Cam m² Fiyatı (₺)" min={0.01} value={firmSettings.glassPricePerM2 ?? 850}
                           onChange={(value) => setFirmSettings((prev) => ({ ...prev, glassPricePerM2: value }))}
                           className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
                         />
@@ -5183,33 +5311,13 @@ export default function App() {
                         <label className="block text-[11px] text-slate-400 mb-1">
                           Kâr Oranı (%)
                         </label>
-                        <input
-                          type="number"
-                          aria-label="Kâr Oranı (%)" value={firmSettings.defaultProfitMargin}
-                          onChange={(e) =>
-                            setFirmSettings((prev) => ({
-                              ...prev,
-                              defaultProfitMargin: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                        />
+                        <ValidatedNumberInput label="Kâr Oranı (%)" value={firmSettings.defaultProfitMargin} min={0} max={500} onChange={value => setFirmSettings(prev => ({...prev, defaultProfitMargin:value}))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white" />
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
                           KDV Oranı (%)
                         </label>
-                        <input
-                          type="number"
-                          aria-label="KDV Oranı (%)" value={firmSettings.vatRate}
-                          onChange={(e) =>
-                            setFirmSettings((prev) => ({
-                              ...prev,
-                              vatRate: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
-                        />
+                        <ValidatedNumberInput label="KDV Oranı (%)" value={firmSettings.vatRate} min={0} max={100} onChange={value => setFirmSettings(prev => ({...prev, vatRate:value}))} className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white" />
                       </div>
                     </div>
                   </div>
@@ -5526,18 +5634,18 @@ export default function App() {
       {financeCustomer && viewMode === "member" && (financeEnabled ? (
         <StatementSheet customerKey={String(financeCustomer.name || "").trim().toLocaleLowerCase("tr")} jobs={financeJobs} entries={allFinanceEntries} customers={financeCustomers} receivables={receivables} accounts={financeAccounts}
           company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} today={todayDate}
-          onClose={closeOverlay} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
+          onClose={closeOverlay} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
       ) : (
         <div className="no-print fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3" onClick={closeOverlay}><div onClick={(event) => event.stopPropagation()} className="w-full max-w-lg"><FinanceLockedCard /></div></div>
       ))}
       {statementKey && viewMode === "member" && financeEnabled && (
         <StatementSheet customerKey={statementKey} jobs={financeJobs} entries={allFinanceEntries} customers={financeCustomers} receivables={receivables} accounts={financeAccounts}
           company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} today={todayDate}
-          onClose={() => setStatementKey("")} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
+          onClose={() => setStatementKey("")} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
       )}
       {moneyIntent && viewMode === "member" && financeEnabled && (
-        <MoneyDialog intent={moneyIntent.entry?.installmentId ? {...moneyIntent,installment:financeExtras.installments.find(item=>item.id===moneyIntent.entry?.installmentId)} : moneyIntent}
-          installmentLimit={(() => { const id=moneyIntent.installment?.id || moneyIntent.entry?.installmentId; const plan=id ? financeExtras.installments.find(item=>item.id===id) : undefined; return plan ? installmentRemaining(plan,financeEntries,moneyIntent.entry?.id) : undefined; })()} jobs={receivables.jobs} customers={financeCustomers} accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
+        <MoneyDialog intent={moneyIntent.entry ? {...moneyIntent,installment:financeExtras.installments.find(item=>item.id===moneyIntent.entry?.installmentId||item.paidEntryId===moneyIntent.entry?.id)} : moneyIntent}
+          installmentLimit={(() => { const id=moneyIntent.installment?.id || moneyIntent.entry?.installmentId; const plan=financeExtras.installments.find(item=>item.id===id || (!!moneyIntent.entry?.id&&item.paidEntryId===moneyIntent.entry.id)); return plan ? installmentRemaining(plan,effectiveLedger,moneyIntent.entry?.id) : undefined; })()} jobs={receivables.jobs} customers={financeCustomers} accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
           vatEnabled={Boolean(firmSettings.financeVatEnabled)} defaultVatRate={Number(firmSettings.financeDefaultVatRate ?? 20)} today={todayDate} receipts={financeReceipts}
           onSave={saveFinanceRecord} onClose={() => setMoneyIntent(null)} showToast={showToast}
           parties={financeExtras.parties} chequeAccountId={financeChequeAccountId} lockedUntil={financeLockedUntil} receiptPrefix={String(firmSettings.financeReceiptPrefix || "MKB")}
@@ -5545,13 +5653,13 @@ export default function App() {
       )}
       </Suspense>
 
-      {pdfQuote && pdfTotals && (
+      {pdfQuote && pdfDisplayQuote && pdfTotals && (
         <div className="print-modal-shell fixed inset-0 z-50 bg-slate-950 flex flex-col">
           <div className="print-modal-toolbar no-print bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex flex-wrap items-center gap-4 w-full">
               <div className="font-extrabold text-sm text-white">
                 {pdfOutputMode === "site" ? "A4 Şantiye / Üretim Çıktısı" : "A4 Müşteri Teklif Formu"} —{" "}
-                <span className="text-amber-400">{pdfQuote.orderCode}</span>
+                <span className="text-amber-400">{pdfDisplayQuote.orderCode}</span>
               </div>
 
               <OutputModeToggle value={pdfOutputMode} onChange={(mode) => { setPdfOutputMode(mode); if (mode === "site") setPdfShowUnitPrices(false); }} />
@@ -5562,7 +5670,7 @@ export default function App() {
                 compact
                 checked={pdfIncludePage2}
                 onChange={setPdfIncludePage2}
-                label="2. Sayfa: Büyük CAD Paftası"
+                label="Ek büyük CAD paftası ekle"
               />
 
               <IOSSwitch
@@ -5587,52 +5695,57 @@ export default function App() {
               />
               </div>
               </details>
+              {pdfIsSite && <p className="text-xs text-slate-300">Fiyatlar, ticari şartlar ve serbest özel notlar dahil edilmez. Özel üretim detaylarını ayrıca teyit edin; WhatsApp’ta alıcıyı siz seçeceksiniz.</p>}
+              <span className="text-xs font-semibold text-slate-300">{pdfPages.length} A4 sayfa</span>
+              {!!pdfOverflowPages.length && <p role="alert" className="text-xs font-bold text-amber-300">A4 sayfa {pdfOverflowPages.join(", ")} sığmıyor. Eksik belge oluşturulmaz; uzun alanları kısaltın veya ayrı teklif hazırlayın.</p>}
             </div>
           </div>
+          <p className="pdf-print-overflow-warning">Belge yazdırılmadı: A4 içeriği sığmıyor. Teklifi kontrol edip yeniden hazırlayın.</p>
 
           <div className="print-scroll-body flex-1 overflow-y-auto py-6 px-3 flex justify-center">
             <A4PreviewFit>
             <div id="a4-print-root" className="flex flex-col items-center gap-6">
-              {/* SAYFA 1: RENKLİ KURUMSAL TEKLİF FORMU (TEK SAYFA KİLİTLİ) */}
-              <div className="a4-sheet quote-soft-sheet relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col gap-3 overflow-hidden">
+              {pdfPages.map((page, pageIndex) => page.kind !== "cad" ? (
+              <div key={pageIndex} data-quote-page={page.kind} className={`a4-sheet quote-soft-sheet relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col gap-3 overflow-hidden ${pageIndex ? "a4-page-break" : ""}`}>
                 {pdfShowWatermark && (
                   <FirmWatermark
                     documentPage
                     logoUrl={brandLogo}
-                    watermarkText={firmSettings.watermarkText || firmSettings.companyName}
+                    watermarkText={pdfCompany.watermarkText}
                   />
                 )}
 
-                <div className="relative z-10 space-y-2.5">
+                <div className="relative z-10 space-y-2.5 flex-none quote-document-flow" data-quote-flow>
                   {/* 1. ÜST ANTET */}
                   <div className="quote-antet grid items-start gap-3 border-b-2 border-[#a5c9be] pb-2" style={{gridTemplateColumns:"minmax(0,1fr) auto minmax(0,1fr)"}}>
                     <div className="text-[10.5px] leading-snug min-w-0 break-words">
                       <div className="text-base font-black tracking-tight text-slate-950 uppercase">
-                        {firmSettings.companyName}
+                        {pdfCompany.companyName}
                       </div>
-                      <div className="font-bold text-slate-700">{formatPhoneDisplay(firmSettings.phone) || firmSettings.phone}</div>
+                      <div className="font-bold text-slate-700">{pdfCompany.phone}</div>
                       <div className="font-bold text-slate-700 uppercase">
-                        {firmSettings.ownerName}
+                        {pdfCompany.ownerName}
                       </div>
-                      <div className="text-[9.5px] text-slate-500">{firmSettings.address}</div>
+                      <div className="text-[9.5px] text-slate-500">{pdfCompany.address}</div>
                     </div>
 
                     <div className="text-center pt-1">
                       <div className="text-lg font-black tracking-wider text-slate-900">
                         {pdfOutputMode === "site" ? "ÜRETİM ÇIKTISI" : "TEKLİF FORMU"}
                       </div>
-                      <div className="text-xs font-bold text-slate-600">{pdfQuote.date}</div>
+                      <div className="text-xs font-bold text-slate-600">{pdfDisplayQuote.date}</div>
                       <div className="inline-block mt-0.5 px-2.5 py-0.5 rounded-full bg-[#e2efea] border border-[#b6d1c7] text-[10px] font-extrabold text-[#2d5c50]">
-                        {pdfQuote.orderCode}
+                        {pdfDisplayQuote.orderCode}
                       </div>
                       {pdfOutputMode === "site" && <div className="site-output-badge">ŞANTİYE / ÜRETİM ÇIKTISI</div>}
                     </div>
 
                     <div className="flex justify-end items-center min-w-0">
-                      <FirmLogo src={brandLogo} companyName={firmSettings.companyName} variant="document" decorative />
+                      <FirmLogo src={brandLogo} companyName={pdfCompany.companyName} variant="document" decorative />
                     </div>
                   </div>
 
+                  {page.kind === "quote" && <>
                   {/* 2. MÜŞTERİ BİLGİLERİ & PROJE BİLGİLERİ */}
                   <div className="grid grid-cols-2 gap-6 text-[10.5px] pt-0.5">
                     <div>
@@ -5642,15 +5755,15 @@ export default function App() {
                       <div className="grid grid-cols-12 gap-y-0.5">
                         <span className="col-span-4 text-slate-500 font-semibold">Ad Soyad</span>
                         <span className="col-span-8 font-bold text-slate-900">
-                          {pdfQuote.customerName}
+                          {pdfDisplayQuote.customerName}
                         </span>
                         <span className="col-span-4 text-slate-500 font-semibold">Telefon</span>
                         <span className="col-span-8 font-semibold text-slate-800">
-                          {formatPhoneDisplay(pdfQuote.customerPhone) || pdfQuote.customerPhone || "-"}
+                          {formatPhoneDisplay(pdfDisplayQuote.customerPhone) || pdfDisplayQuote.customerPhone || "-"}
                         </span>
                         <span className="col-span-4 text-slate-500 font-semibold">Adres</span>
                         <span className="col-span-8 font-semibold text-slate-800">
-                          {pdfQuote.customerAddress || "-"}
+                          {pdfDisplayQuote.customerAddress || "-"}
                         </span>
                       </div>
                     </div>
@@ -5662,19 +5775,19 @@ export default function App() {
                       <div className="grid grid-cols-12 gap-y-0.5">
                         <span className="col-span-4 text-slate-500 font-semibold">Proje Adı</span>
                         <span className="col-span-8 font-bold text-slate-900">
-                          {pdfQuote.projectTitle}
+                          {pdfDisplayQuote.projectTitle}
                         </span>
                         <span className="col-span-4 text-slate-500 font-semibold">
                           Sipariş Kodu
                         </span>
                         <span className="col-span-8 font-bold text-slate-900">
-                          {pdfQuote.orderCode}
+                          {pdfDisplayQuote.orderCode}
                         </span>
                         <span className="col-span-4 text-slate-500 font-semibold">{pdfOutputMode === "site" ? "Teslim" : "Geçerlilik"}</span>
                         <span className="col-span-8 font-semibold text-slate-800">
                           {pdfOutputMode === "site"
-                            ? (readQuoteDeliveryDate(pdfQuote) ? readQuoteDeliveryDate(pdfQuote).split("-").reverse().join(".") : "Belirtilmedi")
-                            : <>{pdfQuote.showValidity ? `${pdfQuote.validityDays} Gün` : "Standart"} • {pdfQuote.vatIncluded ? `%${pdfQuote.vatRate ?? firmSettings.vatRate} KDV Dahil` : "KDV Hariç"}</>}
+                            ? (readQuoteDeliveryDate(pdfDisplayQuote) ? readQuoteDeliveryDate(pdfDisplayQuote).split("-").reverse().join(".") : "Belirtilmedi")
+                            : <>{pdfQuote.showValidity ? `${pdfQuote.validityDays} Gün` : "Standart"} • {pdfQuote.vatIncluded ? `%${pdfEffectiveVatRate} KDV Dahil` : "KDV Hariç"}</>}
                         </span>
                       </div>
                     </div>
@@ -5683,7 +5796,7 @@ export default function App() {
                   {/* 3. RENKLİ PROJE DETAY TABLOSU */}
                   <div className="border border-slate-400 rounded overflow-hidden">
                     <div className="bg-[#dceae6] text-[#284d45] text-center font-extrabold text-[10.5px] py-1 tracking-widest uppercase">
-                      PROJE DETAY
+                      PROJE DETAY{pdfPages.filter(p => p.kind === "quote").length > 1 && ` · Cephe ${page.start + 1}–${page.start + page.items.length}`}
                     </div>
                     <table className="w-full text-[10px] border-collapse">
                       <thead>
@@ -5706,9 +5819,9 @@ export default function App() {
                         </tr>
                       </thead>
                       <tbody>
-                        {(Array.isArray(pdfQuote?.items) ? pdfQuote.items : []).map((it, idx) => {
+                        {page.items.map((it, idx) => {
                           const rowM2 = (it.widthCm * it.heightCm * it.quantity) / 10000;
-                          const rowTotal = Math.round(rowM2 * it.unitPrice);
+                          const rowTotal = pdfIsSite ? 0 : Math.round(rowM2 * Number(it.unitPrice || 0));
                           return (
                             <tr
                               key={it.id}
@@ -5716,7 +5829,7 @@ export default function App() {
                             >
                               <td className="py-1.5 px-2 border-r border-slate-300">
                                 <div className="font-extrabold text-slate-950">
-                                  {idx + 1}. {it.seriesName}
+                                  {page.start + idx + 1}. {it.seriesName}<span className="font-medium"> · {it.facadeName}</span>
                                 </div>
                                 {(workshopSettings.pdfShowProjectFeatures || pdfOutputMode === "site") && <div className="text-slate-700 text-[9.5px]">
                                   * {it.glassColor} {it.glassShortLabel || it.glassType} •{" "}
@@ -5737,7 +5850,7 @@ export default function App() {
                               </td>
                               {pdfOutputMode !== "site" && pdfShowUnitPrices && (
                                 <td className="py-1.5 px-2 border-r border-slate-300 text-right font-semibold text-slate-800">
-                                  ₺{it.unitPrice.toLocaleString("tr-TR")}
+                                  ₺{Number(it.unitPrice || 0).toLocaleString("tr-TR")}
                                 </td>
                               )}
                               <td className="py-1.5 px-2 text-right font-extrabold text-slate-950">
@@ -5747,7 +5860,7 @@ export default function App() {
                           );
                         })}
 
-                        {pdfOutputMode !== "site" && <tr className="border-b border-slate-300 bg-white">
+                        {page.totals && !pdfIsSite && <tr className="border-b border-slate-300 bg-white">
                           <td
                             colSpan={pdfShowUnitPrices ? 3 : 2}
                             className="py-1 px-2 border-r border-slate-300"
@@ -5760,7 +5873,7 @@ export default function App() {
                           </td>
                         </tr>}
 
-                        {pdfOutputMode !== "site" && pdfTotals.discountAmount > 0 && (
+                        {page.totals && !pdfIsSite && pdfTotals.discountAmount > 0 && (
                           <tr className="border-b border-slate-300 bg-white">
                             <td
                               colSpan={pdfShowUnitPrices ? 3 : 2}
@@ -5775,8 +5888,8 @@ export default function App() {
                           </tr>
                         )}
 
-                        {pdfOutputMode !== "site" && pdfQuote.vatIncluded && <tr className="border-b border-slate-300 bg-white"><td colSpan={pdfShowUnitPrices ? 3 : 2} className="py-1 px-2 border-r border-slate-300" /><td className="py-1 px-2 text-right font-bold text-sky-700 border-r border-slate-300 text-[9.5px]">KDV (%{pdfQuote.vatRate ?? firmSettings.vatRate})</td><td className="py-1 px-2 text-right font-extrabold text-sky-700">₺{pdfTotals.vatAmount.toLocaleString("tr-TR")}</td></tr>}
-                        <tr className="bg-[#e1eee9] text-[#244f45]">
+                        {page.totals && !pdfIsSite && pdfQuote.vatIncluded && <tr className="border-b border-slate-300 bg-white"><td colSpan={pdfShowUnitPrices ? 3 : 2} className="py-1 px-2 border-r border-slate-300" /><td className="py-1 px-2 text-right font-bold text-sky-700 border-r border-slate-300 text-[9.5px]">KDV (%{pdfEffectiveVatRate})</td><td className="py-1 px-2 text-right font-extrabold text-sky-700">₺{pdfTotals.vatAmount.toLocaleString("tr-TR")}</td></tr>}
+                        {page.totals && <tr className="bg-[#e1eee9] text-[#244f45]">
                           <td className="py-1.5 px-2 text-right font-bold text-[#315d52] border-r border-[#bdd2ca]">
                             TOPLAM ALAN
                           </td>
@@ -5794,29 +5907,29 @@ export default function App() {
                           <td className="py-1.5 px-2 text-right font-black text-xs text-[#244f45]">
                             {pdfOutputMode === "site" ? "ÜRETİM" : `₺${pdfTotals.grandTotal.toLocaleString("tr-TR")}`}
                           </td>
-                        </tr>
+                        </tr>}
                       </tbody>
                     </table>
                   </div>
 
-                  {/* 4. PROFESYONEL ISO 128 & TS EN 12519 VEKTÖREL CAD TEKNİK ÇİZİMİ */}
-                  <ISOTechnicalCADDrawing items={Array.isArray(pdfQuote?.items) ? pdfQuote.items : []} whiteGlass={workshopSettings.pdfGlassWhite} />
+                  {/* Each sheet has a readable drawing of precisely its own elevations. */}
+                  {!!page.items.length && <ISOTechnicalCADDrawing items={page.items.map((item, i) => ({ ...item, facadeName: "Cephe " + (page.start + i + 1) }))} whiteGlass={workshopSettings.pdfGlassWhite} />}
+                  </>}
                 </div>
 
                 {/* ALT SABİT BLOK: TEKLİF ŞARTLARI & WHATSAPP DİJİTAL ONAY ŞERİDİ */}
-                <div className="relative z-10 flex flex-col flex-1 gap-2 pt-1.5 min-h-0">
-                  <div className="border border-slate-300 rounded overflow-hidden">
+                <div className="relative z-10 flex flex-col flex-1 gap-2 pt-1.5 min-h-0 quote-document-flow" data-quote-flow>
+                  {"terms" in page && page.terms !== undefined && !pdfIsSite && <div className="border border-slate-300 rounded flex-none">
                     <div className="bg-[#e8eef1] px-3 py-1 text-center font-extrabold text-[10px] text-slate-800 border-b border-slate-300 tracking-wider">
-                      TEKLİF ŞARTLARI
+                      TEKLİF ŞARTLARI{page.kind === "terms" ? " · DEVAM" : ""}
                     </div>
                     <div className="p-2.5 flex justify-between items-end gap-4 bg-white/85">
-                      <pre className="font-sans text-[9.5px] text-slate-800 whitespace-pre-wrap leading-snug font-medium">
-                        {String(pdfQuote.terms || "").split(/\r?\n/).filter(line => !/^\s*KDV\s*(DAH[İI]L|HAR[İI]Ç)\s*$/i.test(line)).join("\n")}
-                        {"\n"}
-                        {pdfOutputMode !== "site" && <strong>{pdfQuote.vatIncluded ? "KDV DAHİL" : "KDV HARİÇ"}</strong>}
+                      <pre className="font-sans text-[9.5px] text-slate-800 whitespace-pre-wrap leading-snug font-medium min-w-0 grow" style={{overflowWrap:"anywhere"}}>
+                        {page.terms}
+                        {page.signatures && <><br/><strong>{pdfQuote.vatIncluded ? "KDV DAHİL" : "KDV HARİÇ"}</strong></>}
                       </pre>
 
-                      {pdfQuote.showValidity && (
+                      {page.signatures && pdfQuote.showValidity && (
                         <div className="text-right shrink-0">
                           <span className="inline-block px-2.5 py-1 rounded bg-[#e2efea] border border-[#b6d1c7] text-[9.5px] font-extrabold text-[#2d5c50]">
                             {pdfQuote.validityDays} Gün Geçerlidir
@@ -5824,117 +5937,117 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                  </div>
+                  </div>}
 
-                  {firmSettings.showClassicSignatures ? (
+                  {page.signatures && (pdfIsSite ? (
+                    <p className="border border-slate-300 rounded px-3 py-2 text-[9.5px] text-slate-700 flex-none">Üretim ve montaj içindir. Ticari şartlar ve özel serbest notlar dahil değildir. Ölçü ve özel delik detaylarını imalattan önce teyit edin.</p>
+                  ) : firmSettings.showClassicSignatures ? (
                     <div className="grid grid-cols-2 gap-4 text-[9.5px]">
                       <div className="border border-slate-300 rounded p-2 h-14 flex flex-col justify-between">
                         <span className="font-bold text-slate-800">FİRMA YETKİLİSİ</span>
                         <span className="text-center text-slate-500">
-                          {firmSettings.ownerName} — Kaşe / İmza
+                          {pdfCompany.ownerName} — Kaşe / İmza
                         </span>
                       </div>
                       <div className="border border-slate-300 rounded p-2 h-14 flex flex-col justify-between">
                         <span className="font-bold text-slate-800">MÜŞTERİ ONAYI</span>
                         <span className="text-center text-slate-500">
-                          {pdfQuote.customerName} — Ad Soyad / İmza
+                          {pdfDisplayQuote.customerName} — Ad Soyad / İmza
                         </span>
                       </div>
                     </div>
                   ) : (
                     <div className="bg-[#f0f6f3] border border-[#bad2c9] rounded px-3 py-1.5 text-[9px]">
                       <div className="font-extrabold text-slate-900">DÜZENLEYEN YETKİLİ (ELEKTRONİK TEKLİF)</div>
-                      <div className="text-slate-700 mt-0.5"><strong>{firmSettings.ownerName}</strong> — {firmSettings.companyName} • Dijital ortamda hazırlanmıştır.</div>
+                      <div className="text-slate-700 mt-0.5"><strong>{pdfCompany.ownerName}</strong> — {pdfCompany.companyName} • Dijital ortamda hazırlanmıştır.</div>
                     </div>
-                  )}
+                  ))}
 
-                  <div className="mt-auto flex justify-between items-center text-[8.5px] text-slate-400">
-                    <span>{firmSettings.companyName} • Cametrik Cam Balkon Yazılımı</span>
-                    <span>Sayfa 1 / {pdfIncludePage2 ? "2" : "1"}</span>
+                  <div className="mt-auto flex-none flex justify-between items-center text-[8.5px] text-slate-400">
+                    <span>{pdfCompany.companyName} • Cametrik Cam Balkon Yazılımı</span>
+                    <span>Sayfa {pageIndex + 1} / {pdfPages.length}</span>
                   </div>
                 </div>
               </div>
-
-              {/* SAYFA 2 (OPSİYONEL): BÜYÜK MİMARİ CAD PAFTASI */}
-              {pdfIncludePage2 && (
-                <div className="a4-sheet a4-page-break relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col justify-between overflow-hidden">
+              ) : (
+                <div key={pageIndex} data-quote-page="cad" className="a4-sheet a4-page-break relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col justify-between overflow-hidden">
                   {pdfShowWatermark && (
                     <FirmWatermark
                       documentPage
                       logoUrl={brandLogo}
-                      watermarkText={firmSettings.watermarkText || firmSettings.companyName}
+                      watermarkText={pdfCompany.watermarkText}
                     />
                   )}
 
-                  <div className="relative z-10 space-y-4">
+                  <div className="relative z-10 space-y-4 flex-none quote-document-flow" data-quote-flow>
                     <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
                       <div>
                         <div className="text-[10px] font-bold tracking-widest text-amber-600 uppercase">
                           ISO 128 &amp; TS EN 12519 İMALAT VE MONTAJ DETAY PAFTASI
                         </div>
                         <h2 className="text-xl font-black text-slate-950 uppercase mt-0.5">
-                          {pdfQuote.customerName} — CEPHE GÖRÜNÜŞ &amp; KESİT PROJESİ
+                          {pdfDisplayQuote.customerName} — CEPHE GÖRÜNÜŞ &amp; KESİT PROJESİ
                         </h2>
                       </div>
                       <div className="text-right text-xs">
-                        <div className="font-black text-slate-900">PAFTA NO: T-02</div>
+                        <div className="font-black text-slate-900">PAFTA NO: T-{String(pageIndex + 1).padStart(2, "0")}</div>
                         <div className="text-slate-600">BİRİM: mm • ÖLÇEK: ORANTILI</div>
                       </div>
                     </div>
 
-                    <ISOTechnicalCADDrawing items={Array.isArray(pdfQuote?.items) ? pdfQuote.items : []} largeMode whiteGlass={workshopSettings.pdfGlassWhite} />
+                    <ISOTechnicalCADDrawing items={page.items.map((item, i) => ({ ...item, facadeName: "Cephe " + (page.start + i + 1) }))} largeMode whiteGlass={workshopSettings.pdfGlassWhite} />
                   </div>
 
-                  <div className="relative z-10 border-2 border-slate-900 grid grid-cols-4 text-[10px]">
+                  <div className="relative z-10 border-2 border-slate-900 grid grid-cols-4 text-[10px] quote-document-flow flex-none" data-quote-flow>
                     <div className="p-3 border-r border-slate-900">
                       <div className="font-bold text-slate-500">YÜKLENİCİ FİRMA</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
-                        {firmSettings.companyName}
+                        {pdfCompany.companyName}
                       </div>
-                      <div className="text-slate-600 mt-0.5">{firmSettings.address}</div>
+                      <div className="text-slate-600 mt-0.5">{pdfCompany.address}</div>
                     </div>
                     <div className="p-3 border-r border-slate-900">
                       <div className="font-bold text-slate-500">PROJE / MÜŞTERİ</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
-                        {pdfQuote.customerName}
+                        {pdfDisplayQuote.customerName}
                       </div>
                       <div className="text-slate-600 mt-0.5">
-                        {pdfQuote.customerAddress || "-"}
+                        {pdfDisplayQuote.customerAddress || "-"}
                       </div>
                     </div>
                     <div className="p-3 border-r border-slate-900">
                       <div className="font-bold text-slate-500">TEKLİF &amp; TARİH</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
-                        {pdfQuote.orderCode}
+                        {pdfDisplayQuote.orderCode}
                       </div>
-                      <div className="text-slate-600 mt-0.5">{pdfQuote.date}</div>
+                      <div className="text-slate-600 mt-0.5">{pdfDisplayQuote.date}</div>
                     </div>
                     <div className="p-3">
                       <div className="font-bold text-slate-500">CAD MOTORU</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">Cametrik CAD</div>
-                      <div className="text-slate-600 mt-0.5">Engineered by ramelano</div>
+                      <div className="text-slate-600 mt-0.5">Sayfa {pageIndex + 1} / {pdfPages.length}</div>
                     </div>
                   </div>
                 </div>
-              )}
+              ))}
             </div>
             </A4PreviewFit>
           </div>
 
           <div className="print-modal-actions no-print">
-            <a href={whatsappHref(pdfQuote)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold"><MessageCircle className="w-4 h-4" /> WhatsApp Özeti Aç</a>
+            <a href={whatsappHref(pdfQuote)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold"><MessageCircle className="w-4 h-4" /> {pdfIsSite ? "WhatsApp’ta alıcı seç" : "WhatsApp Özeti Aç"}</a>
             <button
               type="button"
               onClick={() => void exportQuotePdfNow()}
-              disabled={pdfBusy}
+              disabled={pdfBusy || !!pdfOverflowPages.length}
               aria-busy={pdfBusy}
               className="print-pdf-btn inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold shadow-lg transition"
             >
               <Printer className="w-4 h-4" />
-              {pdfBusy ? "PDF hazırlanıyor…" : preparedPdf ? "PDF dosyasını paylaş / indir" : `PDF hazırla (${pdfIncludePage2 ? "2 Sayfa" : "1 Sayfa"})`}
+              {pdfBusy ? "PDF hazırlanıyor…" : preparedPdf ? "PDF dosyasını paylaş / indir" : `PDF hazırla (${pdfPages.length} Sayfa)`}
             </button>
-            {preparedPdf && <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={() => downloadPdfFile(preparedPdf)}><Download className="inline w-4 h-4 mr-1" /> PDF İndir</button>}
-            <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={printQuoteFallback}>Yazdır</button>
+            {preparedPdf && !pdfOverflowPages.length && <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onClick={() => { try { assertQuoteDocumentFits(document); downloadPdfFile(preparedPdf); } catch { setPdfStatus("A4 içeriği sığmıyor; PDF indirilmedi."); } }}><Download className="inline w-4 h-4 mr-1" /> PDF İndir</button>}
+            <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
             <button
               type="button"
               onClick={closeOverlay}

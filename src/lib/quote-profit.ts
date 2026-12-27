@@ -1,6 +1,6 @@
 // Teklif kartları için tahmini maliyet / net kazanç. Satış tutarı mevcut teklif toplamıdır.
 
-import { applyScrapRate, calcLaborCost, type WorkshopSettings } from "./workshop-settings";
+import { applyScrapRate, calcLaborCost, type WorkshopSettings, type LaborKind } from "./workshop-settings";
 
 export type QuoteCostItem = {
   widthCm?: number | string;
@@ -19,8 +19,9 @@ const GLASS_BASE: Record<string, number> = { "8mm": 850, "10mm": 1100, "4+12+4":
 const GLASS_EXTRA: Record<string, number> = { "Şeffaf": 0, "Füme": 100, "Şeffaf+Füme": 100, "Bronz": 100, "Mavi": 150, "Yeşil": 150, "Buzlu": 120 };
 
 export function estimateItemCostPerM2(item: QuoteCostItem, series: SeriesCost[], aluminumKgPrice: number, glassPricePerM2: number) {
-  const found = series.find((row) => row.id === item.seriesId) || series[0];
-  if (!found) return 0;
+  const found = series.find((row) => row.id === item.seriesId);
+  // A missing series or invalid tariff is not a zero-cost item. Fail closed.
+  if (!found || !Number.isFinite(aluminumKgPrice) || aluminumKgPrice <= 0 || !Number.isFinite(glassPricePerM2) || glassPricePerM2 <= 0) return NaN;
   const glassBase = GLASS_BASE[String(item.glassType || "")] || 850;
   const glassExtra = GLASS_EXTRA[String(item.glassColor || "")] || 0;
   const motorExtra = item.motorized ? (found.mechType === "giyotin" ? 900 : 450) : 0;
@@ -29,7 +30,7 @@ export function estimateItemCostPerM2(item: QuoteCostItem, series: SeriesCost[],
   return found.baseCostPerM2 + glassBase + glassExtra + motorExtra + aluminumCost * 0.15 + glassPriceAdjustment;
 }
 
-export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings }) {
+export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind }) {
   const list = Array.isArray(items) ? items : [];
   let area = 0;
   let material = 0;
@@ -44,11 +45,11 @@ export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], 
     mtul += ((w + h) * 2 * q) / 100;
   }
   const withScrap = applyScrapRate(material, opts.workshop.scrapRatePct);
-  const labor = calcLaborCost(opts.workshop, "install", area, mtul);
+  const labor = calcLaborCost(opts.workshop, opts.laborKind ?? "install", area, mtul);
   return { areaM2: Math.round(area * 100) / 100, material: Math.round(material), scrap: withScrap - Math.round(material), labor, totalCost: withScrap + labor };
 }
 
-export function estimateQuoteProfit(saleTotal: number, items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings }) {
+export function estimateQuoteProfit(saleTotal: number, items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind }) {
   const cost = estimateQuoteCost(items, series, opts);
   const sale = Math.max(0, Number(saleTotal) || 0);
   const net = Math.round(sale - cost.totalCost);

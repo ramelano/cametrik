@@ -88,7 +88,7 @@ export function buildXlsx(sheets: Sheet[]) {
 export function toCsv(rows: Cell[][]) {
   const cell = (value: Cell) => {
     const text = value === null || value === undefined ? "" : String(value);
-    const guarded = /^[=+\-@]/.test(text) ? "'" + text : text; // CSV formula injection guard
+    const guarded = typeof value === "string" && /^[\s]*[=+\-@]/.test(text) ? "'" + text : text; // CSV formula injection guard
     return /[";\n\r]/.test(guarded) ? '"' + guarded.replace(/"/g, '""') + '"' : guarded;
   };
   return "\ufeff" + rows.map((row) => row.map(cell).join(";")).join("\r\n");
