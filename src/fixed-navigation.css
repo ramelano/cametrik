@@ -13,7 +13,8 @@
     gap: 0;
     overflow: clip;
   }
-  .lg-root .admin-shell.sidebar-collapsed { --workspace-admin-rail: 76px; }
+  .lg-root .admin-shell.desktop-nav-hidden { padding-inline-start: var(--workspace-admin-inset); }
+  .lg-root .admin-shell.desktop-nav-hidden .admin-sidebar { display:none; }
   .lg-root .admin-shell .admin-sidebar {
     position: fixed;
     inset: var(--workspace-admin-inset) auto var(--workspace-admin-inset) var(--workspace-admin-inset);
@@ -30,6 +31,7 @@
   }
   .lg-root .admin-shell .admin-main { width: 100%; min-width: 0; flex: 1 1 auto; max-width: 1500px; }
   .lg-root .admin-shell .admin-drawer-backdrop { display: none; }
+  .lg-root .admin-shell .admin-topbar { position:sticky; top:24px; z-index:40; }
 }
 /* The admin rail's middle section scrolls independently; the footer is reachable
    on short displays instead of being clipped by a fixed minimum height. */
@@ -87,6 +89,9 @@
     padding-inline-start: calc(var(--workspace-member-inset) + var(--workspace-member-rail) + var(--workspace-member-gap));
     min-width: 0;
   }
+  .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-nav-hidden { padding-inline-start:0; }
+  .lg-root[data-lg-view="member"] .member-mobile-shell.desktop-nav-hidden .member-mobile-dock { display:none; }
+  .lg-root[data-lg-view="member"] .member-header { position:sticky; top:12px; z-index:40; width:100%; }
   .lg-root .member-mobile-dock {
     display: block;
     position: fixed;

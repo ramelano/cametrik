@@ -2,6 +2,7 @@ import { noticeTone, type NoticeTone } from "./lib/notifications";
 import { clearIdleActivity, idleStorage, memberIdleIdentity, startIdleActivity, type IdleRole } from "./lib/idle-session";
 import { useIdleSession, type IdleEndReason } from "./lib/use-idle-session";
 import IdleSessionWarning from "./components/IdleSessionWarning";
+import { useDesktopNavigation } from "./lib/use-desktop-navigation";
 import { linkedGlassFinanceEntries, glassPaymentAccountId } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
 import { matchingDocumentReference, selectedDocumentReference, documentStockMm, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
@@ -161,6 +162,7 @@ import {
   DatabaseBackup,
   WalletCards,
   Menu,
+  PanelLeftClose, PanelLeftOpen,
   ArrowLeft,
   BarChart3,
   CalendarDays,
@@ -1769,7 +1771,11 @@ export default function App() {
   // Capture the identity this tab opened with. A different login in another
   // tab must close this view, not silently switch its active customer.
   const memberIdleIdentityRef = useRef(memberIdleIdentity(readAppSession()));
-  const [landingTheme, setLandingTheme] = useState<"dark" | "light">("dark");
+  const [landingTheme, setLandingTheme] = useState<"dark" | "light">(() => {
+    try { return normalizeMemberTheme(localStorage.getItem("marhlab.landing.theme.v1")); }
+    catch { return DEFAULT_MEMBER_THEME; }
+  });
+  useEffect(() => { try { localStorage.setItem("marhlab.landing.theme.v1", landingTheme); } catch { /* device storage unavailable */ } }, [landingTheme]);
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [loginBusy, setLoginBusy] = useState(false);
   // Girişten sonra bulut verileri gelene kadar tam ekran "Verileriniz yükleniyor" ekranı.
@@ -1958,6 +1964,8 @@ export default function App() {
 
   const [memberTab, setMemberTab] = useState("studio");
   const [mobileMemberMenuOpen, setMobileMemberMenuOpen] = useState(false);
+  const memberDesktopNav = useDesktopNavigation("member");
+  const memberMenuButtonRef = useRef<HTMLButtonElement>(null);
   const [toastMsg, setToastMsg] = useState("");
   const [toastTone, setToastTone] = useState<NoticeTone>("info");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2080,8 +2088,8 @@ export default function App() {
   useEffect(() => { applyOpaqueAppearance(); }, []);
 
   const [adminUiSettings, setAdminUiSettings] = useState<AdminUiSettings>(() => {
-    try { const stored = JSON.parse(localStorage.getItem("marhlab.admin.ui.v1") || "{}"); return { radius: "rounded", density: "comfortable", contrast: "standard", ...stored, mode: stored.mode === "light" ? "light" : "dark" }; }
-    catch { return { mode: "dark", radius: "rounded", density: "comfortable", contrast: "standard" }; }
+    try { const stored = JSON.parse(localStorage.getItem("marhlab.admin.ui.v1") || "{}"); return { radius: "rounded", density: "comfortable", contrast: "standard", ...stored, mode: normalizeMemberTheme(stored.mode) }; }
+    catch { return { mode: DEFAULT_MEMBER_THEME, radius: "rounded", density: "comfortable", contrast: "standard" }; }
   });
   useEffect(() => { try { localStorage.setItem("marhlab.admin.ui.v1", JSON.stringify(adminUiSettings)); } catch { showToast("Görsel arayüz ayarları bu tarayıcıda saklanamadı."); } }, [adminUiSettings]);
   const [siteAnalytics, setSiteAnalytics] = useState<Awaited<ReturnType<typeof fetchSiteAnalytics>> | null>(null);
@@ -3761,13 +3769,14 @@ export default function App() {
       {/* VIEW 2: ÜYE ÇALIŞMA ALANI (TEKLİF & 3D CAD STÜDYOSU)                 */}
       {/* ==================================================================== */}
       {viewMode === "member" && (
-        <div data-member-tab={memberTab} className={`no-print flex-1 flex flex-col justify-between member-mobile-shell member-theme-${normalizeMemberTheme(firmSettings.memberTheme)} member-accent-${firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID}`}>
+        <div data-member-tab={memberTab} className={`no-print flex-1 flex flex-col justify-between member-mobile-shell ${memberDesktopNav.hidden ? "desktop-nav-hidden" : ""} member-theme-${normalizeMemberTheme(firmSettings.memberTheme)} member-accent-${firmSettings.memberAccentTheme || DEFAULT_ACCENT_ID}`}>
           <div>
             {adminSupportFirm && <div className="admin-support-banner"><strong>Admin Teknik Destek Modu — {adminSupportFirm.companyName}</strong><span>Bu oturum yönetici desteği için açıldı.</span><button type="button" onClick={() => { setAdminSupportFirm(null); setTenantCloudReady(false); navigateRoute({ viewMode: "admin", overlay: null }); }}>Kontrol Kulesine Dön</button></div>}
             <a className="ml-skip" href="#member-content" onClick={e => { e.preventDefault(); document.getElementById("member-content")?.focus(); }}>İçeriğe geç</a>
             <header className="member-header max-w-[1440px] mx-auto px-3 sm:px-6 pt-4">
               <div className="member-header-card lg-glass lg-nav lg-refract bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xl">
                 <div className="member-brand flex items-center gap-3 min-w-0">
+                  <button type="button" ref={memberMenuButtonRef} className="member-desktop-menu-toggle workspace-desktop-menu-toggle" onClick={memberDesktopNav.toggle} aria-label={memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"} title={memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"} aria-controls="member-workspace-nav" aria-expanded={!memberDesktopNav.hidden}>{memberDesktopNav.hidden ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}<span className="workspace-menu-text">{memberDesktopNav.hidden ? "Menüyü aç" : "Menüyü gizle"}</span></button>
                   <div className="lg-mark w-11 h-11 rounded-xl bg-amber-500 text-slate-950 font-black flex items-center justify-center overflow-hidden shadow-md shrink-0">
                     {firmSettings.logoUrl ? (
                       <img
@@ -3860,10 +3869,10 @@ export default function App() {
               <button type="button" className="member-mobile-dock-handle" onClick={() => mobileMemberMenuOpen ? closeOverlay() : navigateRoute({ viewMode: "member", overlay: "member-menu" })} aria-label={mobileMemberMenuOpen ? "Modül menüsünü kapat" : "Modül menüsünü aç"}>
                 <Menu className="w-5 h-5" />
               </button>
-              <nav className="member-mobile-dock-panel lg-refract" aria-label="Üye çalışma alanı modülleri" id="member-workspace-nav">
+              <nav className="member-mobile-dock-panel lg-refract" aria-label="Üye çalışma alanı modülleri" id="member-workspace-nav" inert={memberDesktopNav.isDesktop ? memberDesktopNav.hidden : !mobileMemberMenuOpen}>
                 <div className="member-sidebar-heading">
                   <div><span>MARH-LAB</span><strong>Çalışma Alanı</strong></div>
-                  <button type="button" className="member-sidebar-close" onClick={closeOverlay} aria-label="Menüyü kapat"><X className="w-5 h-5" /></button>
+                  <button type="button" className="member-sidebar-close" onClick={() => { if (memberDesktopNav.isDesktop) { memberDesktopNav.toggle(); window.requestAnimationFrame(() => memberMenuButtonRef.current?.focus({ preventScroll: true })); } else closeOverlay(); }} aria-label={memberDesktopNav.isDesktop ? "Yan menüyü gizle" : "Menüyü kapat"} title={memberDesktopNav.isDesktop ? "Yan menüyü gizle" : "Menüyü kapat"}>{memberDesktopNav.isDesktop ? <PanelLeftClose size={19} /> : <X className="w-5 h-5" />}</button>
                 </div>
                 <button type="button" className="member-sidebar-new" onClick={() => resetForNewQuote()}><Plus className="w-4 h-4" /> Yeni Teklif</button>
 
@@ -5280,7 +5289,7 @@ export default function App() {
                 <div className="member-settings-session bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
                     <div className="w-10 h-10 shrink-0 rounded-xl bg-rose-500/15 text-rose-300 flex items-center justify-center"><LogOut className="w-5 h-5" aria-hidden="true" /></div>
-                    <div><h2 className="text-sm font-bold text-white">Oturum</h2><p className="text-xs text-slate-400 mt-1">Bu cihazdaki üye oturumunu güvenli şekilde kapatın.</p></div>
+                    <div><h2 className="text-sm font-bold text-white">Oturum</h2><p className="text-xs text-slate-400 mt-1">Bu cihazdaki üye oturumu 60 dakika hareketsiz kalınca kapanır. Bir dakika önce uyarı verilir; teklif taslağı korunur.</p></div>
                   </div>
                   <button type="button" onClick={() => navigateRoute({ overlay: "logout" })} className="member-settings-logout inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border text-xs font-bold transition">
                     <LogOut className="w-4 h-4" aria-hidden="true" /> Çıkış Yap

@@ -474,3 +474,24 @@ html .lg-root.app-ui-shell.lg-light .mx-legal-links>button{color:var(--ds-muted)
   .lg-root.app-ui-shell .ml-idle-secondary { background:var(--ds-surface);color:var(--ds-text);border:1px solid var(--ds-field-border); }
   .lg-root.app-ui-shell .ml-idle-actions button:focus-visible { outline:3px solid var(--ds-focus);outline-offset:2px; }
 }
+
+/* Desktop navigation can be hidden without reserving unused page width. The
+   persistent header control remains available when the content is scrolled. */
+@media screen {
+  .lg-root.app-ui-shell .member-desktop-menu-toggle,.lg-root.app-ui-shell .workspace-menu-text { display:none; }
+}
+@media screen and (min-width:901px) {
+  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle {
+    display:inline-flex!important; align-items:center; justify-content:center; gap:8px;
+    flex:0 0 auto; width:auto!important; min-width:44px; min-height:44px;
+    padding:8px 12px; color:var(--ds-text)!important; border:1px solid var(--ds-field-border);
+    border-radius:12px; background:var(--ds-raised)!important; font-size:13px; font-weight:700;
+  }
+  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle:hover { background:var(--cf-hover)!important; }
+  html .lg-root.app-ui-shell .workspace-menu-text { display:inline; }
+  html .lg-root.app-ui-shell :is(.member-sidebar-close,.admin-collapse) { display:grid;place-items:center;min-width:44px;min-height:44px;flex:0 0 44px; }
+}
+@media screen and (min-width:901px) and (max-width:1100px) {
+  html .lg-root.app-ui-shell .workspace-menu-text { display:none; }
+  html .lg-root.app-ui-shell .workspace-desktop-menu-toggle { padding:8px; }
+}
