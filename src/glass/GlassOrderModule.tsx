@@ -638,6 +638,25 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   const [priceAttempt,setPriceAttempt] = useState(false);
   const checkedRows = order.lines.filter(line=>glassLineReviewReady(order,line,issued ? undefined : sourceFingerprint)).length;
   const firstUnchecked = order.lines.findIndex(line=>!glassLineReviewReady(order,line,issued ? undefined : sourceFingerprint));
+  // Prefill is a transient convenience only. It neither writes the order nor
+  // sets a verified source; the fingerprinted review remains a separate action.
+  const [prefillBatch,setPrefillBatch] = useState<{token:number; keys:Set<string>}>({token:0,keys:new Set()});
+  const reviewRows = order.lines.map(line=>{
+    const documentLine=reviewGlassDocumentLine(order,line,linkedQuote,workshop.cutAllowanceMm);
+    const key=JSON.stringify([order.id,order.quoteId,line.id,line.widthMm,line.heightMm,line.quantity,line.glassColor,line.glassFeature,line.note,line.holeNote,line.measureSource,line.measureReview,sourceFingerprint]);
+    const canPrefill=!issued&&!commitBusy&&(!order.quoteId||!!sourceFingerprint)&&
+      !glassLineReviewReady(order,line,sourceFingerprint)&&!documentLine&&glassSupplierOrderReady({lines:[line]});
+    return {line,key,documentLine,canPrefill};
+  });
+  const prefillAll = () => {
+    const keys=new Set(reviewRows.filter(row=>row.canPrefill).map(row=>row.key));
+    if(!keys.size)return;
+    setPrefillBatch(previous=>({token:previous.token+1,keys}));
+    const first=reviewRows.findIndex(row=>row.canPrefill);
+    const details=document.getElementById("glass-review-row-"+first)?.querySelector<HTMLDetailsElement>("[data-glass-row-review]");
+    if(details)details.open=true;
+    showToast("Boş ölçü alanları dolduruldu. Teknik kaynakla karşılaştırıp doğrulayın.");
+  };
   const priceMissing = order.orderStatus === "draft" ? !!supplierPriceProblem(order,prices) || !(cost.unitPrice>0) : !hasRecordedGlassCost(order,prices);
   const jumpTo = (target:HTMLElement|null|undefined, focus:HTMLElement|null|undefined=target) => {
     target?.scrollIntoView({block:"center",behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
@@ -806,11 +825,12 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
       <section className="ml-measure-review space-y-3" aria-label="Gerçek kesim satırları" id="glass-exact-measures" tabIndex={-1} data-invalid={reviewAttempt&&!exactMeasurements&&firstUnchecked<0}>
         <strong>{exactMeasurements ? "Gerçek kesim satırları doğrulandı" : UNVERIFIED_GLASS_WARNING}</strong>
         <div className="glass-verification-progress" role="status">{checkedRows}/{order.lines.length} satır doğrulandı</div>
-        <details className="glass-detail glass-review-info"><summary>ⓘ Ölçü doğrulama bilgisi</summary><p>Genel tahmin, üreticiye ait kesim ölçüsü değildir. Her satırdaki EN, BOY ve ADET değerini gerçek teknik belge veya ölçümden yeniden yazın; mevcut tahmin otomatik onaylanmaz. Bir satırı birden çok ölçüye ayırmak için yeni satır ekleyin ve toplam adedi kontrol edin.</p></details>
+        {reviewRows.some(row=>row.canPrefill) && <button type="button" className="glass-review-jump" onClick={prefillAll}>Tüm boş ölçü alanlarını otomatik doldur</button>}
+        <details className="glass-detail glass-review-info"><summary>ⓘ Ölçü doğrulama bilgisi</summary><p>Üstteki taslak ölçülerini boş alanlara otomatik doldurabilir veya gerçek ölçüleri elle girebilirsiniz. Genel tahmin, üreticiye ait kesim ölçüsü değildir. EN, BOY, ADET, cam türü ve delikleri gerçek belge veya saha ölçümüyle karşılaştırın; teknik kaynakla ayrıca doğrulayın. Bir satırı birden çok ölçüye ayırmak için yeni satır ekleyin ve toplam adedi kontrol edin.</p></details>
         {order.quoteId && !sourceFingerprint && !issued && <p role="alert">Bağlı teklif bulunamadı. Teklif bağlantısını kontrol edin.</p>}
-        {order.lines.map((line,index)=><GlassActualReviewRow key={line.id+":"+JSON.stringify([line.widthMm,line.heightMm,line.quantity,line.glassColor,line.glassFeature,line.note,line.holeNote,line.measureReview,sourceFingerprint])}
+        {reviewRows.map(({line,key,documentLine,canPrefill},index)=><GlassActualReviewRow key={key}
           index={index} line={line} order={order} sourceFingerprint={issued ? undefined : sourceFingerprint} disabled={issued || commitBusy} highlight={reviewAttempt && firstUnchecked===index}
-          documentLine={reviewGlassDocumentLine(order,line,linkedQuote,workshop.cutAllowanceMm)}
+          documentLine={documentLine} canPrefill={canPrefill} prefillToken={prefillBatch.keys.has(key)?prefillBatch.token:0}
           onDocumentVerify={verified=>onChange({...order,lines:order.lines.map(row=>row.id===line.id?verified:row)})}
           onVerify={actual=>{const verified=reviewGlassLine(order,line,actual,sourceFingerprint);if(!verified){showToast("Gerçek en, boy, adet ve teknik kaynak açıklaması gerekli.");return;}onChange({...order,lines:order.lines.map(row=>row.id===line.id?verified:row)});}} />)}
         {measuresValid && !exactMeasurements && order.quoteId && sourceFingerprint && order.lines.every(line=>glassLineReviewReady(order,line,sourceFingerprint)) && <p role="alert">Cam adedi bağlı teklifin toplam kanat adediyle eşleşmiyor. Eksik veya fazla satırı düzeltin.</p>}
@@ -876,15 +896,24 @@ function OrderEditor({ order, prices, customers, quotes, payments, workshop, ink
   );
 }
 
-function GlassActualReviewRow({order,line,index,sourceFingerprint,disabled,highlight,documentLine,onDocumentVerify,onVerify}:{
+function GlassActualReviewRow({order,line,index,sourceFingerprint,disabled,highlight,documentLine,canPrefill,prefillToken,onDocumentVerify,onVerify}:{
   order: GlassOrder; line: GlassOrder["lines"][number]; index:number; sourceFingerprint?:string; disabled:boolean; highlight:boolean;
-  documentLine: GlassOrder["lines"][number] | null;
+  documentLine: GlassOrder["lines"][number] | null; canPrefill:boolean; prefillToken:number;
   onDocumentVerify:(line:GlassOrder["lines"][number])=>void;
   onVerify:(actual:{widthMm:number;heightMm:number;quantity:number;evidence:string})=>void;
 }) {
   const [width,setWidth]=useState("");const [height,setHeight]=useState("");const [quantity,setQuantity]=useState("");const [evidence,setEvidence]=useState("");
   const verified=glassLineReviewReady(order,line,sourceFingerprint);
   const [attempt,setAttempt]=useState(false);
+  const [prefilled,setPrefilled]=useState(false);
+  const fillSuggested=()=>{
+    if(!canPrefill)return;
+    setWidth(value=>value===""?String(line.widthMm):value);
+    setHeight(value=>value===""?String(line.heightMm):value);
+    setQuantity(value=>value===""?String(line.quantity):value);
+    setPrefilled(true);
+  };
+  useEffect(()=>{if(prefillToken>0)fillSuggested();},[prefillToken]);
   const errors=glassLineFieldErrors({widthMm:Number(width),heightMm:Number(height),quantity:Number(quantity)});
   const sourceError=evidence.trim().length<5;
   const prefix="glass-review-row-"+index;
@@ -901,15 +930,17 @@ function GlassActualReviewRow({order,line,index,sourceFingerprint,disabled,highl
     <p className="text-xs">{line.widthMm || "—"} × {line.heightMm || "—"} mm × {line.quantity || "—"} adet · {line.glassColor} {line.glassFeature}{line.holeNote?" · "+line.holeNote:""}</p>
     {verified && <p className="text-xs">Kaynak: {line.measureReview?.evidence}</p>}
     {!verified && !disabled && documentLine && <button type="button" className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950" data-glass-document-verify onClick={()=>onDocumentVerify(documentLine)}>Seçilen birebir belge satırını karşılaştırdım ve doğruladım</button>}
-    {!verified && !disabled && <details className="glass-detail glass-row-inputs" data-glass-row-review><summary>Gerçek kesim ölçülerini gir / doğrula</summary>
+    {!verified && !disabled && <details className="glass-detail glass-row-inputs" data-glass-row-review><summary>Ölçüleri kontrol et / doğrula</summary>
+      {canPrefill && <button type="button" className="glass-review-jump" onClick={fillSuggested}>Üstteki ölçüleri otomatik doldur</button>}
+      {prefilled && <p role="status" className="text-xs">Taslak ölçüler boş alanlara aktarıldı; henüz doğrulanmadı. Gerçek teknik kaynakla karşılaştırın.</p>}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
-      <label className="text-xs">Gerçek EN (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Gerçek EN (mm)" {...fieldProps("width",errors.widthMm)} value={width} onChange={e=>setWidth(e.target.value)} />{fieldError("width",errors.widthMm)}</label>
-      <label className="text-xs">Gerçek BOY (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Gerçek BOY (mm)" {...fieldProps("height",errors.heightMm)} value={height} onChange={e=>setHeight(e.target.value)} />{fieldError("height",errors.heightMm)}</label>
-      <label className="text-xs">Gerçek ADET<input type="number" min="1" step="1" className={inputClass} aria-label="Gerçek ADET" {...fieldProps("quantity",errors.quantity)} value={quantity} onChange={e=>setQuantity(e.target.value)} />{fieldError("quantity",errors.quantity)}</label>
+      <label className="text-xs">Kesim EN (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Kesim EN (mm)" {...fieldProps("width",errors.widthMm)} value={width} onChange={e=>setWidth(e.target.value)} />{fieldError("width",errors.widthMm)}</label>
+      <label className="text-xs">Kesim BOY (mm)<input type="number" min="1" step="any" className={inputClass} aria-label="Kesim BOY (mm)" {...fieldProps("height",errors.heightMm)} value={height} onChange={e=>setHeight(e.target.value)} />{fieldError("height",errors.heightMm)}</label>
+      <label className="text-xs">Kesim ADET<input type="number" min="1" step="1" className={inputClass} aria-label="Kesim ADET" {...fieldProps("quantity",errors.quantity)} value={quantity} onChange={e=>setQuantity(e.target.value)} />{fieldError("quantity",errors.quantity)}</label>
       </div>
-      <label className="block text-xs">Gerçek teknik kaynak (belge no / tarih / ölçüm açıklaması)<input className={inputClass} aria-label="Gerçek teknik kaynak (belge no / tarih / ölçüm açıklaması)" {...fieldProps("evidence",sourceError)} value={evidence} maxLength={300} onChange={e=>setEvidence(e.target.value)} placeholder="Örn. WinNice imalat fişi, tarih ve cephe" />{fieldError("evidence",sourceError?"Gerçek teknik kaynak gerekli (en az 5 karakter).":"")}</label>
-      <details className="glass-detail glass-review-info"><summary>ⓘ Kaynak bilgisi</summary><p className="text-xs">Bu değerlerin üretici veya saha ölçümünden alındığını ve cam türü/delik bilgisiyle eşleştiğini doğrulayın.</p></details>
-      <button type="button" disabled={!!order.quoteId&&!sourceFingerprint} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50" onClick={confirmActual}>Bu gerçek ölçü satırını doğrula</button>
+      <label className="block text-xs">Ölçü kaynağı (usta / teknik belge)<input className={inputClass} aria-label="Ölçü kaynağı (usta / teknik belge)" {...fieldProps("evidence",sourceError)} value={evidence} maxLength={300} onChange={e=>setEvidence(e.target.value)} placeholder="Örn. usta teyidi, tarih veya imalat fişi no" />{fieldError("evidence",sourceError?"Ölçü kaynağı gerekli (en az 5 karakter).":"")}</label>
+      <details className="glass-detail glass-review-info"><summary>ⓘ Kaynak bilgisi</summary><p className="text-xs">Ölçüleri gerçek üretici belgesi veya saha ölçümüyle, cam türü ve delik bilgisiyle karşılaştırın.</p></details>
+      <button type="button" disabled={!!order.quoteId&&!sourceFingerprint} className="rounded-xl bg-sky-500 px-3 py-2 text-xs font-bold text-slate-950 disabled:opacity-50" onClick={confirmActual}>Bu ölçüleri doğrula</button>
     </details>}
   </article>;
 }
