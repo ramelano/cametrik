@@ -234,7 +234,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
     if (!readyPdf) { void preparePdf(order); return; }
     const file = readyPdf;
     // Do not await anything before invoking native share.
-    const result = sharePreparedFile(navigator, file, `${companyName || "MARH-LAB"} ${order.orderCode} CAM SİPARİŞİ`);
+    const result = sharePreparedFile(navigator, file, `${companyName || "Cametrik"} ${order.orderCode} CAM SİPARİŞİ`);
     void result.then((status: PreparedShareResult) => {
       if (status === "unsupported" || status === "failed") {
         showToast("Dosya paylaşımı açılamadı. Hazır PDF’yi İndir ile alıp WhatsApp’a ekleyin.");

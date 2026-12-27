@@ -13,7 +13,7 @@ export function validateDemoRequest(input: DemoRequestInput): DemoRequestErrors 
 }
 
 export function demoWhatsappText(input: { name: string; company: string; note?: string }) {
-  const lines = ["Merhaba, MARH-LAB için demo talebi gönderdim.", "Ad soyad: " + input.name.trim(), "Firma: " + input.company.trim()];
+  const lines = ["Merhaba, Cametrik için demo talebi gönderdim.", "Ad soyad: " + input.name.trim(), "Firma: " + input.company.trim()];
   if (input.note && input.note.trim()) lines.push("Not: " + input.note.trim().slice(0, 300));
   return lines.join("\n");
 }

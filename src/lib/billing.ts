@@ -71,7 +71,7 @@ function trDate(iso: string) {
 }
 
 export function reminderMessage(input: { kind: "overdue" | "due_soon" | "expiring" | "expired"; companyName: string; amount?: number; dueDate?: string; expiresAt?: string; serviceName?: string }) {
-  const service = input.serviceName || "MARH-LAB";
+  const service = input.serviceName || "Cametrik";
   const hello = "Merhaba " + input.companyName + ",";
   if (input.kind === "overdue") return hello + "\n\n" + service + " aboneliğinizin " + (input.dueDate ? trDate(input.dueDate) + " vadeli " : "") + (input.amount ? formatTry(input.amount) + " tutarındaki " : "") + "ödemesi henüz görünmüyor. Ödemeyi yaptıysanız bu mesajı dikkate almayın; dekontu iletirseniz kaydınızı hemen güncelleriz.\n\nTeşekkürler.";
   if (input.kind === "due_soon") return hello + "\n\n" + service + " aboneliğinizin " + (input.amount ? formatTry(input.amount) + " tutarındaki " : "") + "ödemesinin vadesi " + (input.dueDate ? trDate(input.dueDate) : "yaklaşıyor") + ". Hatırlatmak istedik.\n\nTeşekkürler.";

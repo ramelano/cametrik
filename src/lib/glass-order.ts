@@ -462,7 +462,7 @@ export function glassOrderCanIssue(order: GlassOrder, approved: string | null) {
 export function formatGlassWhatsApp(order: GlassOrder, prices: GlassSupplierPrice[], companyName = ""): string {
   const cost = calcGlassOrderCost(order, prices);
   const lines = [
-    companyName ? `*${companyName}*` : "*MARH-LAB Software*",
+    companyName ? `*${companyName}*` : "*Cametrik*",
     "*CAM SİPARİŞİ*",
     `Sipariş: ${order.orderCode}`,
     order.quoteCode ? `İş referansı: ${order.quoteCode}` : "",

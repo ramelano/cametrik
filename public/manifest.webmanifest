@@ -1,6 +1,6 @@
 {
-  "name": "MARH-LAB Teklif & Muhasebe",
-  "short_name": "MARH-LAB",
+  "name": "Cametrik Teklif & Muhasebe",
+  "short_name": "Cametrik",
   "description": "Cam balkon teklif, müşteri ve muhasebe yönetimi",
   "start_url": "./",
   "scope": "./",

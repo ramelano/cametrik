@@ -1,17 +1,17 @@
-// MARH-LAB tanıtım sayfası (nötr ürün markası). Saf arayüz: veri, auth veya senkron yok.
+// Cametrik tanıtım sayfası (nötr ürün markası). Saf arayüz: veri, auth veya senkron yok.
 // CTA'lar satış WhatsApp hattını (brand.ts) ve firma giriş penceresini açar.
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowRight, Calculator, Check, ChevronDown, Clock, FileText, Layers, Lock, MessageCircle, Palette, PenTool,
   Plus, RefreshCw, Ruler, Send, Smartphone, Sparkles, Users, WalletCards, LayoutGrid, Sun, Moon, Menu, X,
 } from "lucide-react";
-import { PRODUCT_BRAND, firmInitials, salesWhatsAppUrl } from "../lib/brand";
+import { PRODUCT_BRAND, DEVELOPER_BRAND, salesWhatsAppUrl } from "../lib/brand";
 import { openDemoDialog } from "./DemoRequestDialog";
 import InteractiveQuoteDemo from "./InteractiveQuoteDemo";
 import { DesignHeadline, DesignSpotlight } from "./DesignMotion";
 import { fetchPublicPackages } from "../lib/member-api";
 import { DEFAULT_PACKAGES, FEATURE_KEYS, FEATURE_LABELS, priceText, type PlanPackage } from "../lib/plans";
-import { LegalLinks, useLegalInfo } from "./LegalPage";
+import { LegalLinks } from "./LegalPage";
 
 
 const STEPS = [
@@ -79,7 +79,7 @@ function WorkspaceMock() {
   return <div className="design-preview">
     <div className="design-preview-caption"><span>ÜRÜN ÖNİZLEMESİ</span><span>ÖRNEK VERİ</span></div>
     <div className="design-preview-frame">
-      <div className="design-preview-bar"><span className="design-window-dots" aria-hidden="true"><i/><i/><i/></span><span><Layers size={14}/> MARH-LAB / Çalışma alanı</span><span>Demo</span></div>
+      <div className="design-preview-bar"><span className="design-window-dots" aria-hidden="true"><i/><i/><i/></span><span><Layers size={14}/> {PRODUCT_BRAND.name} / Çalışma alanı</span><span>Demo</span></div>
       <div className="design-preview-body">
         <aside className="design-preview-sidebar">
           <div className="design-preview-firm"><span>Ö</span><b>Örnek firma<small>Çalışma alanı</small></b></div>
@@ -102,7 +102,6 @@ function WorkspaceMock() {
 export default function Landing({ onLogin, logoUrl, showcase, theme, onThemeToggle }: { onLogin: () => void; logoUrl?: string; showcase?: React.ReactNode; theme:"light"|"dark"; onThemeToggle:()=>void }) {
   const [menuOpen,setMenuOpen]=useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const legal = useLegalInfo();
   const [packages,setPackages] = useState<PlanPackage[]>(DEFAULT_PACKAGES);
   const [catalog,setCatalog] = useState<"loading" | "live" | "fallback">("loading");
   useEffect(() => {
@@ -121,7 +120,7 @@ export default function Landing({ onLogin, logoUrl, showcase, theme, onThemeTogg
       <header className="lp-header">
         <nav className="lg-glass lg-refract lp-nav" aria-label="Ana menü">
           <a href="#top" className="lp-brand">
-            <span className="lg-mark lp-mark" aria-hidden="true">{logoUrl ? <img src={logoUrl} alt="" /> : firmInitials(PRODUCT_BRAND.name.replace(/-/g, " "))}</span>
+            <span className="lg-mark lp-mark" aria-hidden="true">{logoUrl ? <img src={logoUrl} alt="" /> : PRODUCT_BRAND.mark}</span>
             <span className="lp-brand-name">{PRODUCT_BRAND.name}</span>
           </a>
           <div id="landing-links" className={"lp-links"+(menuOpen?" is-open":"")} onClick={()=>setMenuOpen(false)}>
@@ -251,7 +250,7 @@ export default function Landing({ onLogin, logoUrl, showcase, theme, onThemeTogg
               <h3>{pkg.name}</h3><p>{pkg.description}</p>
               <strong>{catalog==="live" ? (priceText(pkg)||"Fiyat için görüşün") : "Fiyat için görüşün"}</strong>
               <details className="ml-disclosure"><summary>Paket kapsamı</summary><ul>{FEATURE_KEYS.map(k=><li key={k} className={pkg.features?.[k]?"included":"excluded"}><span aria-hidden="true">{pkg.features?.[k]?"✓":"—"}</span>{FEATURE_LABELS[k].label}<span className="sr-only">{pkg.features?.[k]?" dahil":" dahil değil"}</span></li>)}</ul></details>
-              <a className="lp-btn lp-btn-glass" href={salesWhatsAppUrl("Merhaba, MARH-LAB "+pkg.name+" paketi hakkında bilgi almak istiyorum.")} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Paketi sor</a>
+              <a className="lp-btn lp-btn-glass" href={salesWhatsAppUrl("Merhaba, "+PRODUCT_BRAND.name+" "+pkg.name+" paketi hakkında bilgi almak istiyorum.")} target="_blank" rel="noreferrer"><MessageCircle size={16}/> Paketi sor</a>
             </article>)}
           </div>
           {catalog==="live" && !packages.length && <p className="lp-sub">Şu anda yayında paket bulunmuyor. Demo görüşmesi isteyebilirsiniz.</p>}
@@ -288,7 +287,7 @@ export default function Landing({ onLogin, logoUrl, showcase, theme, onThemeTogg
       </main>
 
       <footer className="lp-footer">
-        <span>{legal.service_name || PRODUCT_BRAND.name} • Cam balkon teklif, CAD ve muhasebe yazılımı</span>
+        <span>{PRODUCT_BRAND.name} • Cam balkon teklif, CAD ve muhasebe yazılımı · {DEVELOPER_BRAND} tarafından geliştirildi</span>
         <LegalLinks className="lp-footer-legal" />
         <span>Görsellerdeki firma ve rakamlar örnektir. · <a className="ml-license-link" href="./react-bits-license.txt">React Bits lisansı</a></span>
       </footer>

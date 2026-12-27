@@ -251,7 +251,7 @@ export function DemoSection({ firms, showToast }: { firms: ExtrasFirm[]; showToa
             <footer>
               <select aria-label="Durum" value={row.status} onChange={(e) => void update(row, e.target.value as DemoRequest["status"])}>{Object.entries(DEMO_STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
               <a className="admin-ghost" href={"tel:" + row.phone.replace(/\s/g, "")}><Phone size={14} />Ara</a>
-              <a className="admin-ghost ax-wa" href={whatsappUrl(row.phone, "Merhaba " + row.name + ", MARH-LAB demo talebiniz için yazıyorum. Size uygun bir gün ve saat var mı?")} target="_blank" rel="noreferrer"><MessageCircle size={14} />WhatsApp</a>
+              <a className="admin-ghost ax-wa" href={whatsappUrl(row.phone, "Merhaba " + row.name + ", Cametrik demo talebiniz için yazıyorum. Size uygun bir gün ve saat var mı?")} target="_blank" rel="noreferrer"><MessageCircle size={14} />WhatsApp</a>
               <button className="admin-primary" onClick={() => openFirm(row)} disabled={row.status === "converted" && converted}><UserPlus size={14} />Firma aç</button>
             </footer>
           </article>;
