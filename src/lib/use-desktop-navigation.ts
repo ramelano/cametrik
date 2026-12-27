@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 
 export type WorkspaceNavigation = "admin" | "member";
-export const desktopNavigationKey = (workspace: WorkspaceNavigation) => "marhlab.desktop-nav.v1." + workspace;
+// Version 2 intentionally starts in the newly approved compact icon rail.
+// The previous preference referred to a completely hidden sidebar.
+export const desktopNavigationKey = (workspace: WorkspaceNavigation) => "marhlab.desktop-rail.v2." + workspace;
 
-export function readDesktopNavigationHidden(workspace: WorkspaceNavigation, storage: Pick<Storage, "getItem"> | null) {
-  try { return storage?.getItem(desktopNavigationKey(workspace)) === "hidden"; }
+export function readDesktopNavigationExpanded(workspace: WorkspaceNavigation, storage: Pick<Storage, "getItem"> | null) {
+  try { return storage?.getItem(desktopNavigationKey(workspace)) === "expanded"; }
   catch { return false; }
 }
 
-/** A desktop preference is separate from the mobile drawer's current route/state. */
+/** A desktop rail preference is separate from the mobile drawer's route/state. */
 export function useDesktopNavigation(workspace: WorkspaceNavigation) {
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== "undefined" && window.matchMedia("(min-width: 901px)").matches);
-  const [hidden, setHidden] = useState(() => {
-    try { return readDesktopNavigationHidden(workspace, window.localStorage); }
+  const [expanded, setExpanded] = useState(() => {
+    try { return readDesktopNavigationExpanded(workspace, window.localStorage); }
     catch { return false; }
   });
   useEffect(() => {
@@ -23,8 +25,8 @@ export function useDesktopNavigation(workspace: WorkspaceNavigation) {
     return () => { if (query.removeEventListener) query.removeEventListener("change", update); else query.removeListener(update); };
   }, []);
   useEffect(() => {
-    try { localStorage.setItem(desktopNavigationKey(workspace), hidden ? "hidden" : "open"); }
+    try { localStorage.setItem(desktopNavigationKey(workspace), expanded ? "expanded" : "compact"); }
     catch { /* remember only for the current mount if storage is unavailable */ }
-  }, [workspace, hidden]);
-  return { isDesktop, hidden: isDesktop && hidden, toggle: () => setHidden(value => !value) };
+  }, [workspace, expanded]);
+  return { isDesktop, collapsed: isDesktop && !expanded, toggle: () => setExpanded(value => !value), expand: () => setExpanded(true) };
 }

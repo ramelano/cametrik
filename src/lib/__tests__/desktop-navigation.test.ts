@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { desktopNavigationKey, readDesktopNavigationHidden } from "../use-desktop-navigation";
+import { desktopNavigationKey, readDesktopNavigationExpanded } from "../use-desktop-navigation";
 
-describe("desktop navigation preference", () => {
-  it("defaults to open, treats only an explicit hidden preference as closed", () => {
-    expect(readDesktopNavigationHidden("admin", null)).toBe(false);
-    expect(readDesktopNavigationHidden("member", { getItem: () => "other" })).toBe(false);
-    expect(readDesktopNavigationHidden("member", { getItem: () => "hidden" })).toBe(true);
+describe("desktop icon rail preference", () => {
+  it("defaults to compact, treats only an explicit new expanded preference as full-width", () => {
+    expect(readDesktopNavigationExpanded("admin", null)).toBe(false);
+    expect(readDesktopNavigationExpanded("member", { getItem: () => "hidden" })).toBe(false);
+    expect(readDesktopNavigationExpanded("member", { getItem: () => "open" })).toBe(false);
+    expect(readDesktopNavigationExpanded("member", { getItem: () => "expanded" })).toBe(true);
   });
   it("keeps admin and member preferences separate", () => {
-    const settings = { getItem: (key: string) => key === desktopNavigationKey("admin") ? "hidden" : "open" };
-    expect(readDesktopNavigationHidden("admin", settings)).toBe(true);
-    expect(readDesktopNavigationHidden("member", settings)).toBe(false);
-    expect(readDesktopNavigationHidden("admin", { getItem: () => { throw Error("disabled"); } })).toBe(false);
+    const settings = { getItem: (key: string) => key === desktopNavigationKey("admin") ? "expanded" : "compact" };
+    expect(readDesktopNavigationExpanded("admin", settings)).toBe(true);
+    expect(readDesktopNavigationExpanded("member", settings)).toBe(false);
+    expect(readDesktopNavigationExpanded("admin", { getItem: () => { throw Error("disabled"); } })).toBe(false);
   });
 });
