@@ -45,6 +45,7 @@ test("invalid tariffs are not saved, material confirmation and target are explic
 
   await page.goto("/#/member/studio");
   await page.locator("#quote-field-customerName").fill("SENTETİK E2E");
+  await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
   await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
   await page.locator("#quote-field-widthCm").fill("3500");
   await page.locator("#quote-field-heightCm").fill("2800");
@@ -55,7 +56,7 @@ test("invalid tariffs are not saved, material confirmation and target are explic
   await expect(page.getByLabel("Mali Özet",{exact:true})).toContainText("4.900");
   const material=page.getByLabel(/Doğrulanmış malzeme toplamı/);
   await material.fill("82320");
-  await page.getByText("Mod: Birim Fiyat / Kâr (%) • Değiştir",{exact:true}).click();
+  await page.getByRole("button",{name:"Hedef kâr (₺)",exact:true}).click();
   await page.getByLabel("Hedef tahmini kâr ₺").fill("25000");
   await page.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
   await expect(page.getByLabel("Mali Özet",{exact:true})).toContainText("25.000");
@@ -159,6 +160,7 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await mockNativeFileShare(page);await seed(page);await page.setViewportSize({width:390,height:844});
   await page.goto("/#/member/studio");
   await page.locator("#quote-field-customerName").fill("SENTETIK REFERANS");
+  await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
   await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
   await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
   await page.getByLabel("1. cam rengi",{exact:true}).selectOption("Füme");await page.getByLabel("2. cam rengi",{exact:true}).selectOption("Şeffaf");
@@ -377,4 +379,72 @@ test("linked quote draft dimensions can fill all empty review fields without pre
   await expect(confirm).toBeEnabled(); await expect(confirm).not.toBeChecked();
   await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
   await expect(editor.getByRole("button",{name:"Tüm boş ölçü alanlarını otomatik doldur"})).toHaveCount(0);
+});
+
+test("Winnice-style studio requires a customer, uses searchable archive, and shows pricing without opening cost details",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await seed(page,{"marhlab.tenant.qa.customers":[
+    {id:"c1",name:"QA Mevcut",phone:"05551112233",addresses:["QA adres"],address:"QA adres"},
+    {id:"c2",name:"QA Diğer",phone:"05554445566",addresses:[]}
+  ]});
+  await page.goto("/#/member/studio");
+  const customer=page.getByRole("region",{name:"Müşteri seçimi"});
+  const pricing=page.getByRole("region",{name:"Satış fiyatı ve kâr seçimi"});
+  await expect(customer).toBeVisible();
+  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await expect(customer.getByText("Önce kayıtlı bir müşteri seçin veya yeni müşteriyi kaydedin.")).toBeVisible();
+  await expect(page.getByRole("region",{name:"Sistem ve ölçü"})).not.toBeVisible();
+  await customer.getByLabel("Müşteri ara",{exact:true}).fill("1112233");
+  await expect(customer.getByRole("button",{name:/QA Diğer/})).toHaveCount(0);
+  await customer.getByRole("button",{name:/QA Mevcut/}).click();
+  await expect(customer.getByText("✓ Seçilen müşteri",{exact:true})).toBeVisible();
+  await expect(customer.locator("#quote-field-customerName")).toHaveValue("QA Mevcut");
+  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await page.locator("#quote-field-widthCm").fill("3500");await page.locator("#quote-field-heightCm").fill("2800");
+  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();
+  const cost=page.locator("summary").filter({hasText:"İç maliyet, ekip ve kâr analizi"});
+  await expect(pricing).toBeVisible();await expect(cost.locator("..")).not.toHaveAttribute("open","");
+  await expect(pricing.getByRole("button",{name:"Birim fiyat / Kâr (%)",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(pricing.getByLabel("m² satış fiyatı (₺)",{exact:true})).toBeVisible();
+  await pricing.getByLabel("m² satış fiyatı (₺)",{exact:true}).fill("20000");
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("196.000");
+  await pricing.getByRole("button",{name:"Hedef kâr (₺)",exact:true}).click();
+  await pricing.getByLabel("Hedef tahmini kâr ₺").fill("25000");
+  await pricing.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("25.000");
+  await expect(cost.locator("..")).not.toHaveAttribute("open","");
+  for(const width of [390,1440]){
+    await page.setViewportSize({width,height:900});
+    const button=pricing.getByRole("button",{name:"Hedef kâr (₺)",exact:true});
+    expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await pricing.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+  }
+  await page.getByRole("button",{name:/Müşteri ve proje/}).click();
+  await customer.getByRole("button",{name:"Müşteriyi değiştir",exact:true}).click();
+  await customer.getByRole("button",{name:"+ Yeni müşteri",exact:true}).click();
+  await customer.locator("#quote-field-customerName").fill("QA Mevcut");
+  await customer.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
+  await expect(customer.getByRole("alert")).toContainText("Bu isim kayıtlı");
+  await customer.locator("#quote-field-customerName").fill("QA Yeni");
+  await customer.locator("#quote-field-customerPhone").fill("05557778899");
+  await customer.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
+  await expect(customer.getByText("✓ Seçilen müşteri",{exact:true})).toBeVisible();
+  await expect(customer.locator("#quote-field-customerName")).toHaveValue("QA Yeni");
+  const records=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
+  expect(records.map((c:any)=>c.name).sort()).toEqual(["QA Diğer","QA Mevcut","QA Yeni"].sort());
+  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await expect(page.locator("#quote-field-widthCm")).toHaveValue("3500");
+  await page.getByRole("button",{name:"Cephe / Sistem Sepete Ekle",exact:true}).click();
+  await page.locator("#quote-field-widthCm").fill("2000");await page.locator("#quote-field-heightCm").fill("2000");
+  await page.getByRole("button",{name:"Cephe / Sistem Sepete Ekle",exact:true}).click();
+  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();
+  await pricing.getByRole("button",{name:"Birim fiyat / Kâr (%)",exact:true}).click();
+  const rates=pricing.getByLabel(/m² satış fiyatı \(₺\)/);
+  await expect(rates).toHaveCount(2);
+  await rates.nth(0).fill("10000");await rates.nth(1).fill("20000");
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("178.000");
+  await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.items?.map((i:any)=>i.unitPrice))).toEqual([10000,20000]);
+  const finalCustomers=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
+  expect(finalCustomers.filter((c:any)=>c.name==="QA Yeni")).toHaveLength(1);
 });
