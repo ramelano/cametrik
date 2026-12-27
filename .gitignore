@@ -3,3 +3,10 @@ dist/
 .env
 .env.*
 !.env.example
+
+# Local-only architecture graph / tooling (not shipped with the application).
+.graphify-venv/
+graphify-out/
+.graphify-assets/
+__pycache__/
+*.pyc
