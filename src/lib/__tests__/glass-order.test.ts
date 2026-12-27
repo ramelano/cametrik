@@ -119,17 +119,27 @@ describe("camcı maliyet ve borç", () => {
   });
 
   it("taslak siparişleri tedarikçi bakiyesine katmaz", () => {
-    const ordered = sampleOrder();
+    const ordered = sampleOrder({unitPriceOverride:980});
     const draft = sampleOrder({ id: "22222222-2222-4222-8222-222222222222", orderStatus: "draft" });
     const total = supplierPayableTotal([ordered, draft], prices, []);
     expect(total).toBe(calcGlassOrderCost(ordered, prices).payable);
+    expect(supplierPayableTotal([sampleOrder()], prices, [])).toBe(0);
   });
 
-  it("iş bazlı net kâr ve marj üretir", () => {
+  it("yalnız cam sonrası farkı ve bilinmeyen KDV temelini gösterir", () => {
     const profit = jobGlassProfit(sampleOrder({ salePrice: 10000 }), prices);
     expect(profit.sale).toBe(10000);
-    expect(profit.net).toBe(10000 - profit.cost);
+    expect(profit.margin).toBe(10000 - profit.cost);
+    expect(profit.vatBasisKnown).toBe(false);
     expect(profit.marginPct).toBeGreaterThan(0);
+  });
+  it("bağlı teklif için satış ve cam maliyetini KDV hariç karşılaştırır", () => {
+    const order = sampleOrder({ salePrice: 12000, vatEnabled: true, vatRate: 20 });
+    const costs = calcGlassOrderCost(order, prices);
+    const diff = jobGlassProfit(order, prices, 10000);
+    expect(diff).toMatchObject({sale:10000, cost:costs.subtotal, margin:10000-costs.subtotal, vatBasisKnown:true});
+    expect(jobGlassProfit(order, prices, 0).marginPct).toBeNull();
+    expect(jobGlassProfit({...order,unitPriceOverride:null}, prices, 10000).costKnown).toBe(false);
   });
 });
 
@@ -225,7 +235,7 @@ describe("teklif kalemlerinden cam satırı", () => {
       orderCode: "PRJ-DEMO",
       customerName: "Demo Müşteri",
       projectTitle: "Katlanır Cam Balkon",
-      items: [{ widthCm: 200, heightCm: 140, panels: 4, quantity: 1, glassColor: "Bronz", glassType: "8mm", facadeName: "1. Teras" }],
+      items: [{ widthCm: 200, heightCm: 140, panels: 4, quantity: 1, glassColor: "Bronz", glassType: "8mm", glassFeature: "8mm Temperli", facadeName: "1. Teras" }],
     }, [], DEFAULT_WORKSHOP_SETTINGS, { salePrice: 18000, prices });
     const cost = calcGlassOrderCost(order, prices);
     expect(order.quoteId).toBe("quote-demo-1");

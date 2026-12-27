@@ -1,3 +1,4 @@
+import { resolveQuoteVatRate } from "./pricing";
 import { packWorkflowMeta, unpackWorkflowMeta } from "./quote-workflow";
 import { supabase } from "./supabase";
 import { AUTH_MODE, TENANT_PUBLIC_COLUMNS } from "./auth";
@@ -577,7 +578,7 @@ export function settingsToCloud(tenantId: string, settings: any) {
     next_order_number: Number(settings.nextOrderNumber || 1),
     aluminum_kg_price: Number(settings.aluminumKgPrice || 0),
     default_profit_margin: Number(settings.defaultProfitMargin || 0),
-    vat_rate: Number(settings.vatRate || 20),
+    vat_rate: resolveQuoteVatRate(settings.vatRate),
     daily_allowance: Number(settings.dailyAllowance || 0),
     logo_url: settings.logoUrl || "",
     watermark_text: settings.watermarkText || "",

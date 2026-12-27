@@ -7,7 +7,7 @@ import {
   categoryMatrix, liabilityOverview, docLabel, isLocked, isIncomingKind, isRealized, methodLabel, monthBounds, monthLabel, monthOf, monthRange, monthlySeries, periodTotals, resolveAccountId, round2, splitInstallments, vatPart, vatSummary,
   type AccountType, type CustomerLike, type DueItem, type FinanceAccount, type FinanceEntry, type FinanceExtras, type FinanceInstallment, type FinanceRecurring, type FinanceTransfer, type JobLike, type JobStatus,
 } from "./model";
-import { Empty, Field, Progress, Segmented, Sheet, dateTR, parseAmount, relativeDue, tl } from "./ui";
+import { Empty, Field, Progress, Segmented, Sheet, dateTR, parseAmount, parseMoneyEntry, MoneyAmountInput, relativeDue, tl } from "./ui";
 import { exportCsv, exportExcel, openHtml, openStatement, receiptHtml } from "./exports";
 import { ComparisonBars } from "../components/ComparisonBars";
 import { ExportMenu } from "./ExportMenu";
@@ -23,10 +23,10 @@ const nowIso = () => new Date().toISOString();
 const softDelete = <T extends { isDeleted?: boolean; deletedAt?: string | null; updatedAt?: string }>(item: T): T => ({ ...item, isDeleted: true, deletedAt: nowIso(), updatedAt: nowIso() });
 
 export type FinanceModuleProps = {
-  entries: FinanceEntry[]; extras: FinanceExtras; glassDebt?: number; jobs: JobLike[]; customers: CustomerLike[]; receivables: Receivables;
+  entries: FinanceEntry[]; extras: FinanceExtras; glassDebt?: number; unknownGlassDebt?: number; jobs: JobLike[]; customers: CustomerLike[]; receivables: Receivables;
   accounts: FinanceAccount[]; defaultAccountId: string; company: { name: string; line?: string };
   vatEnabled: boolean; defaultVatRate: number; today: string; receipts: ReceiptApi | null;
-  onOpenMoney: (i: MoneyIntent) => void; onDeleteEntry: (e: FinanceEntry) => void; onSaveEntry: (e: FinanceEntry) => void;
+  onOpenMoney: (i: MoneyIntent) => void; onDeleteEntry: (e: FinanceEntry) => void; onSaveEntry: (e: FinanceEntry) => boolean | void;
   onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
   onUpdateSettings: (patch: { financeVatEnabled?: boolean; financeDefaultVatRate?: number; financeLockedUntil?: string; financeReceiptPrefix?: string }) => void;
   chequeAccountId: string; lockedUntil: string; receiptPrefix: string;
@@ -74,7 +74,7 @@ export function FinanceModule(props: FinanceModuleProps) {
   return (
     <div className="fx-root">
       <div className="fx-topbar">
-        <div className="fx-title"><h1>Ön Muhasebe</h1><p>Kasanız, alacaklarınız ve kârınız tek yerde.</p></div>
+        <div className="fx-title"><h1>Ön Muhasebe</h1><p>Kasa, alacak ve borçlarınızı tek yerden izleyin.</p></div>
         <div className="fx-head-tools">
           <button type="button" className="fx-btn is-ghost" aria-current={tab === "settings" ? "page" : undefined} onClick={() => { setNewTransaction(false); onTabChange("settings"); }}><Settings2 className="w-4 h-4" aria-hidden="true" /> Ayarlar</button>
           {allowNew && <button type="button" className="fx-btn is-primary" onClick={() => setNewTransaction(true)}><Plus className="w-4 h-4" aria-hidden="true" /> Yeni işlem</button>}
@@ -132,7 +132,7 @@ function Overview(props: FinanceModuleProps & { dues: DueItem[] }) {
           <span className="fx-card-note">{receivables.open.length} bekleyen iş</span>
         </button>
         <button type="button" className={"fx-card " + (m.net >= 0 ? "is-profit" : "is-loss")} onClick={() => props.onTabChange("reports")}>
-          <span className="fx-card-q">{m.net >= 0 ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />} Bu ay net sonuç</span>
+          <span className="fx-card-q">{m.net >= 0 ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />} Bu ay kaydedilen para farkı</span>
           <b className="fx-card-big">{tl(m.net)}</b>
           <span className="fx-card-note">{m.revenue === 0 && m.expense === 0 ? "Henüz hareket yok" : monthLabel(month, true)}</span>
         </button>
@@ -142,9 +142,10 @@ function Overview(props: FinanceModuleProps & { dues: DueItem[] }) {
         <header><h2><Wallet className="w-4 h-4"/> Borç durumumuz</h2><button type="button" className="fx-link" onClick={() => props.onTabChange("parties")}>Cariler <ChevronRight className="w-4 h-4"/></button></header>
         <div className="fx-kpis fx-liability-kpis">
           <div><small>Kayıtlı toplam cari borcu</small><b className="is-out">{tl(liability.partyDebt)}</b></div>
-          <div><small>Camcı modülündeki borç</small><b className="is-out">{tl(liability.glassDebt)}</b></div>
+          <div><small>{props.unknownGlassDebt ? "Doğrulanmış camcı borcu" : "Camcı modülündeki borç"}</small><b className="is-out">{tl(liability.glassDebt)}</b></div>
           <div><small>Diğer vadeli çıkışlar</small><b>{tl(liability.otherDue)}</b></div>
         </div>
+        {Boolean(props.unknownGlassDebt) && <p className="fx-hint" role="alert">{props.unknownGlassDebt} cam siparişinin alış fiyatı doğrulanmadı; tutarı bu toplamda yok.</p>}
         <p className="fx-hint">Cari borcu maaş borçları dahil tüm kayıtlı cari borçlarını kapsar. Cam siparişi verildiğinde camcı borcu otomatik burada görünür. Aynı borcu ayrıca cariye kaydetmeyin. Vadeli çıkışlar ayrı takip edilir. Çifte sayımı önlemek için bu üç tutar otomatik toplanmaz.</p>
         <button type="button" className="fx-btn is-ghost is-sm" onClick={() => props.onTabChange("payroll")}><Users className="w-4 h-4"/> Maaş takibini aç</button>
       </section>
@@ -279,37 +280,39 @@ function ReceivablesPane(props: FinanceModuleProps) {
         <header><h2><PiggyBank className="w-4 h-4" /> Fazla ödeme (avans) olan müşteriler</h2></header>
         <ul className="fx-simple">{advances.map((b) => <li key={b.key}><span>{b.name}</span><b>{tl(b.advance)}</b><button type="button" className="fx-btn is-ghost is-sm" onClick={() => props.onOpenStatement(b.key)}>Ekstre</button></li>)}</ul>
       </section>}
-      {plan && <InstallmentPlanDialog job={plan} today={props.today} onClose={() => setPlan(null)} onSave={(items) => { props.onUpdateExtras((p) => ({ ...p, installments: [...p.installments, ...items] })); props.showToast(items.length + " taksitlik vade planı oluşturuldu."); setPlan(null); }} />}
+      {plan && <InstallmentPlanDialog job={plan} today={props.today} lockedUntil={props.lockedUntil} onClose={() => setPlan(null)} onSave={(items) => { props.onUpdateExtras((p) => ({ ...p, installments: [...p.installments, ...items] })); props.showToast(items.length + " taksitlik vade planı oluşturuldu."); setPlan(null); }} />}
     </div>
   );
 }
 
-function InstallmentPlanDialog({ job, today, onClose, onSave, direction = "in" }: { job: JobStatus | null; today: string; onClose: () => void; onSave: (items: FinanceInstallment[]) => void; direction?: "in" | "out" }) {
+function InstallmentPlanDialog({ job, today, lockedUntil, onClose, onSave, direction = "in" }: { job: JobStatus | null; today: string; lockedUntil: string; onClose: () => void; onSave: (items: FinanceInstallment[]) => void; direction?: "in" | "out" }) {
   const [dir, setDir] = useState<"in" | "out">(job ? "in" : direction);
   const [title, setTitle] = useState(job ? job.job.customerName : "");
   const [totalText, setTotalText] = useState(job ? String(job.remaining).replace(".", ",") : "");
   const [count, setCount] = useState(3);
   const [first, setFirst] = useState(addMonths(today, 1));
   const [note, setNote] = useState("");
-  const total = parseAmount(totalText);
-  const preview = Number.isFinite(total) && total > 0 ? splitInstallments(total, count, first) : [];
+  const total = parseMoneyEntry(totalText);
+  const preview = Number.isFinite(total) && total > 0 && first ? splitInstallments(total, count, first).filter(p=>p.amount>0) : [];
+  const locked = isLocked(first,lockedUntil);
   const save = () => {
-    if (!preview.length) return;
+    if (preview.length !== count || locked) return;
     if (!title.trim()) return;
     onSave(preview.map((p, i) => ({ id: crypto.randomUUID(), quoteId: job?.job.id || "", quoteCode: job?.job.orderCode || "", customerName: title.trim(), direction: dir, amount: p.amount, dueDate: p.dueDate, description: (note.trim() ? note.trim() + " • " : "") + (i + 1) + "/" + preview.length + ". taksit", status: "open", updatedAt: nowIso() })));
   };
   return (
     <Sheet onClose={onClose} title="Vade / taksit planı" subtitle={job ? job.job.customerName + " • " + job.job.orderCode : "Alacak veya borç için ödeme günleri planlayın."}
-      footer={<div className="fx-foot-row"><button type="button" className="fx-btn is-ghost" onClick={onClose}>Vazgeç</button><button type="button" className="fx-btn is-primary" disabled={!preview.length || !title.trim()} onClick={save}><CircleCheck className="w-4 h-4" /> Planı kaydet</button></div>}>
+      footer={<div className="fx-foot-row"><button type="button" className="fx-btn is-ghost" onClick={onClose}>Vazgeç</button><button type="button" className="fx-btn is-primary" disabled={preview.length !== count || locked || !title.trim()} onClick={save}><CircleCheck className="w-4 h-4" /> Planı kaydet</button></div>}>
       <div className="fx-stack">
         {!job && <div className="fx-chips is-select"><button type="button" className={dir === "in" ? "is-active" : ""} onClick={() => setDir("in")}>Tahsil edeceğim</button><button type="button" className={dir === "out" ? "is-active" : ""} onClick={() => setDir("out")}>Ödeyeceğim</button></div>}
         {!job && <Field label={dir === "in" ? "Kimden?" : "Kime?"}><input className="fx-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={dir === "in" ? "Müşteri adı" : "Tedarikçi / kişi"} /></Field>}
         <div className="fx-grid2">
-          <Field label="Toplam tutar"><input className="fx-input" inputMode="decimal" value={totalText} onChange={(e) => setTotalText(e.target.value)} /></Field>
+          <MoneyAmountInput label="Toplam tutar" value={totalText} onChange={setTotalText} />
           <Field label="Taksit sayısı"><select className="fx-input" value={count} onChange={(e) => setCount(Number(e.target.value))}>{[1, 2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((n) => <option key={n} value={n}>{n}</option>)}</select></Field>
-          <Field label="İlk ödeme günü"><input className="fx-input" type="date" value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
+          <Field label="İlk ödeme günü"><input className="fx-input" type="date" aria-invalid={locked} value={first} onChange={(e) => setFirst(e.target.value)} /></Field>
           <Field label="Not (isteğe bağlı)"><input className="fx-input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Örn. senet" /></Field>
         </div>
+        {locked && <p className="fx-hint is-warn" role="alert">İlk ödeme tarihi kapanmış döneme ait.</p>}
         {preview.length > 0 && <ul className="fx-simple is-compact">{preview.map((p, i) => <li key={i}><span>{i + 1}. taksit • {dateTR(p.dueDate)}</span><b>{tl(p.amount)}</b></li>)}</ul>}
         <p className="fx-hint">Plan yalnızca hatırlatmadır; para geldiğinde “Tahsil edildi” deyince kasaya işlenir.</p>
       </div>
@@ -423,14 +426,14 @@ function AccountsPane(props: FinanceModuleProps) {
       <section className="fx-panel">
         <header><h2><ArrowLeftRight className="w-4 h-4" /> Virmanlar</h2></header>
         {transfers.length ? <ul className="fx-simple">{transfers.map((t) => <li key={t.id}><span>{dateTR(t.date)} • {name(t.fromAccountId)} → {name(t.toAccountId)}{t.description ? " • " + t.description : ""}</span><b>{tl(t.amount)}</b>
-          <button type="button" className="fx-icon-btn is-danger" aria-label="Virmanı sil" onClick={() => props.confirm({ title: "Virmanı sil", message: tl(t.amount) + " tutarındaki virman silinsin mi? Hesap bakiyeleri yeniden hesaplanır.", confirmLabel: "Evet, sil", onConfirm: () => props.onUpdateExtras((p) => ({ ...p, transfers: p.transfers.map((x) => (x.id === t.id ? softDelete(x) : x)) })) })}><Trash2 className="w-4 h-4" /></button></li>)}</ul>
+          <button type="button" className="fx-icon-btn is-danger" aria-label="Virmanı sil" disabled={isLocked(t.date, props.lockedUntil) || extras.cheques.some(c=>!c.isDeleted&&c.settleEntryId===t.id)} title={isLocked(t.date, props.lockedUntil) ? "Kapanmış dönem" : extras.cheques.some(c=>!c.isDeleted&&c.settleEntryId===t.id) ? "Çek tahsilatına bağlı virman" : undefined} onClick={() => props.confirm({ title: "Virmanı sil", message: tl(t.amount) + " tutarındaki virman silinsin mi? Hesap bakiyeleri yeniden hesaplanır.", confirmLabel: "Evet, sil", onConfirm: () => props.onUpdateExtras((p) => ({ ...p, transfers: p.transfers.map((x) => (x.id === t.id ? softDelete(x) : x)) })) })}><Trash2 className="w-4 h-4" /></button></li>)}</ul>
           : <Empty icon={ArrowLeftRight} title="Virman yok" text="Kasadan bankaya para yatırdığınızda veya bankadan nakit çektiğinizde buradan kaydedin; kârı etkilemez." />}
       </section>
       {editing && <AccountDialog account={editing === "new" ? null : editing} isDefault={editing !== "new" && editing.id === defaultAccountId} onClose={() => setEditing(null)}
         onSave={(a) => { props.onUpdateExtras((p) => ({ ...p, accounts: p.accounts.some((x) => x.id === a.id) ? p.accounts.map((x) => (x.id === a.id ? a : x)) : [...p.accounts, a] })); props.showToast("Hesap kaydedildi."); setEditing(null); }}
         onDelete={(a) => props.confirm({ title: "Hesabı sil", message: a.name + " silinsin mi? Bu hesaba ait hareketler silinmez; varsayılan kasada görünür.", confirmLabel: "Evet, sil", onConfirm: () => { props.onUpdateExtras((p) => ({ ...p, accounts: p.accounts.map((x) => (x.id === a.id ? softDelete(x) : x)) })); setEditing(null); } })}
         nextOrder={accounts.length} />}
-      {transfer && <TransferDialog accounts={accounts.filter((a) => !a.isArchived)} today={today} onClose={() => setTransfer(false)} onSave={(t) => { props.onUpdateExtras((p) => ({ ...p, transfers: [...p.transfers, t] })); props.showToast("Virman kaydedildi."); setTransfer(false); }} />}
+      {transfer && <TransferDialog accounts={accounts.filter((a) => !a.isArchived)} today={today} lockedUntil={props.lockedUntil} onClose={() => setTransfer(false)} onSave={(t) => { props.onUpdateExtras((p) => ({ ...p, transfers: [...p.transfers, t] })); props.showToast("Virman kaydedildi."); setTransfer(false); }} />}
     </div>
   );
 }
@@ -455,14 +458,14 @@ function AccountDialog({ account, isDefault, onClose, onSave, onDelete, nextOrde
   );
 }
 
-function TransferDialog({ accounts, today, onClose, onSave }: { accounts: FinanceAccount[]; today: string; onClose: () => void; onSave: (t: FinanceTransfer) => void }) {
+function TransferDialog({ accounts, today, lockedUntil, onClose, onSave }: { accounts: FinanceAccount[]; today: string; lockedUntil: string; onClose: () => void; onSave: (t: FinanceTransfer) => void }) {
   const [from, setFrom] = useState(accounts[0]?.id || "");
   const [to, setTo] = useState(accounts[1]?.id || "");
   const [amountText, setAmountText] = useState("");
   const [date, setDate] = useState(today);
   const [note, setNote] = useState("");
-  const amount = parseAmount(amountText);
-  const valid = from && to && from !== to && Number.isFinite(amount) && amount > 0 && date;
+  const amount = parseMoneyEntry(amountText);
+  const valid = from && to && from !== to && Number.isFinite(amount) && amount > 0 && date && !isLocked(date,lockedUntil);
   return (
     <Sheet onClose={onClose} title="Hesaplar arası virman" subtitle="Örn. kasadaki nakdi bankaya yatırmak. Kâr/zararı etkilemez."
       footer={<div className="fx-foot-row"><button type="button" className="fx-btn is-ghost" onClick={onClose}>Vazgeç</button><button type="button" className="fx-btn is-primary" disabled={!valid} onClick={() => onSave({ id: crypto.randomUUID(), fromAccountId: from, toAccountId: to, amount: round2(amount), date, description: note.trim(), updatedAt: nowIso() })}>Kaydet</button></div>}>
@@ -470,10 +473,11 @@ function TransferDialog({ accounts, today, onClose, onSave }: { accounts: Financ
         <div className="fx-grid2">
           <Field label="Nereden?"><select className="fx-input" value={from} onChange={(e) => setFrom(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
           <Field label="Nereye?"><select className="fx-input" value={to} onChange={(e) => setTo(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
-          <Field label="Tutar"><input className="fx-input" inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} placeholder="0" autoFocus /></Field>
-          <Field label="Tarih"><input className="fx-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <MoneyAmountInput label="Tutar" value={amountText} onChange={setAmountText} autoFocus />
+          <Field label="Tarih"><input className="fx-input" type="date" aria-invalid={isLocked(date,lockedUntil)} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         </div>
         <Field label="Not (isteğe bağlı)"><input className="fx-input" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        {isLocked(date,lockedUntil) && <p className="fx-hint is-warn" role="alert">Bu tarih kapanmış döneme ait. Ayarlar’dan dönem kilidini açın.</p>}
         {from === to && <p className="fx-hint is-warn">Kaynak ve hedef hesap farklı olmalı.</p>}
       </div>
     </Sheet>
@@ -489,7 +493,7 @@ function DuesPane(props: FinanceModuleProps & { dues: DueItem[] }) {
   const overdue = dues.filter((d) => d.overdue);
   const week = dues.filter((d) => !d.overdue && d.date <= addDays(today, 7));
   const later = dues.filter((d) => !d.overdue && d.date > addDays(today, 7));
-  const cancel = (d: DueItem) => props.confirm({ title: "Vadeyi iptal et", message: d.title + " • " + tl(d.amount) + " vadesi iptal edilsin mi?", confirmLabel: "Evet, iptal et", onConfirm: () => props.onUpdateExtras((p) => ({ ...p, installments: p.installments.map((x) => (x.id === d.id ? { ...x, status: "cancelled", updatedAt: nowIso() } : x)) })) });
+  const cancel = (d: DueItem) => { if (isLocked(d.date, props.lockedUntil)) return props.showToast("Bu vade kapanmış döneme ait; önce dönem kilidini açın."); props.confirm({ title: "Vadeyi iptal et", message: d.title + " • " + tl(d.amount) + " kalan vade iptal edilsin mi? Önceki ödeme hareketleri korunur.", confirmLabel: "Evet, iptal et", onConfirm: () => props.onUpdateExtras((p) => ({ ...p, installments: p.installments.map((x) => (x.id === d.id ? { ...x, status: "cancelled", updatedAt: nowIso() } : x)) })) }); };
   const act = (d: DueItem) => actOnDue(d, props);
   const sumIn = dues.filter((d) => d.direction === "in").reduce((t, d) => t + d.amount, 0);
   const sumOut = dues.filter((d) => d.direction === "out").reduce((t, d) => t + d.amount, 0);
@@ -512,7 +516,7 @@ function DuesPane(props: FinanceModuleProps & { dues: DueItem[] }) {
         </> : <Empty icon={CalendarDays} title="Açık vade yok" text="Alacaklar sekmesinden bir iş için taksit planı oluşturabilir veya buradan serbest bir vade planı ekleyebilirsiniz." />)
           : <DueCalendar month={month} setMonth={setMonth} dues={dues} today={today} onAct={act} />}
       </section>
-      {plan && <InstallmentPlanDialog job={null} today={today} onClose={() => setPlan(false)} onSave={(items) => { props.onUpdateExtras((p) => ({ ...p, installments: [...p.installments, ...items] })); props.showToast("Vade planı kaydedildi."); setPlan(false); }} />}
+      {plan && <InstallmentPlanDialog job={null} today={today} lockedUntil={props.lockedUntil} onClose={() => setPlan(false)} onSave={(items) => { props.onUpdateExtras((p) => ({ ...p, installments: [...p.installments, ...items] })); props.showToast("Vade planı kaydedildi."); setPlan(false); }} />}
     </div>
   );
 }
@@ -559,23 +563,21 @@ function ReportsPane(props: FinanceModuleProps) {
   const jobs = [...receivables.jobs].sort((a, b) => b.total - a.total);
   const catMonths = monthRange(monthOf(today), 6);
   const matrix = useMemo(() => categoryMatrix(entries, catMonths), [entries, catMonths.join(",")]);
-  const reportSpec = () => ({ name: "muhasebe-raporu-" + today, title: "Kâr – zarar raporu", subtitle: (dates.from ? dateTR(dates.from) : "Başlangıç") + " – " + (dates.to ? dateTR(dates.to) : dateTR(today)), summary: [["Net gelir", tl(pl.revenue)], ["Giderler", tl(pl.expense)], [pl.net >= 0 ? "Net kâr" : "Net zarar", tl(pl.net)]] as Array<[string, string]>, sheets: [
-    { name: "Kâr-Zarar", moneyCols: [1], rows: [["Kalem", "Tutar"], ["Tahsilat ve gelirler", round2(pl.income + pl.adjIn)], ["İadeler", -round2(pl.refund + pl.adjOut)], ["Net gelir", pl.revenue], ["Giderler", -pl.expense], ["Net kâr / zarar", pl.net], ...cats.map((c) => ["Gider: " + c.category, -c.amount])] },
-    { name: "Aylık", moneyCols: [1, 2, 3, 4], rows: [["Ay", "Giren", "Çıkan", "Fark", "Kâr"], ...series.map((s) => [monthLabel(s.month, true), s.inflow, s.outflow, s.net, s.profit])] },
+  const jobColumns = ["İş", "Müşteri", "Satış (KDV hariç)", "Müşteriden tahsil edilen", "Alacak (KDV dahil)", "Kayıtlı maliyet", "Maliyet sonrası fark", "Fark %", "Eksik cam maliyeti"];
+  const jobRows = jobs.map(s => [s.job.orderCode, s.job.customerName, s.saleExVat, s.collected, s.remaining, s.recordedCostCount ? s.cost : "", s.recordedCostCount && !s.unknownGlassCostCount ? s.recordedMargin : "", s.recordedCostCount && !s.unknownGlassCostCount && s.saleExVat > 0 ? round2((s.recordedMargin / s.saleExVat) * 100) : "", s.unknownGlassCostCount]);
+  const cashNote = "Gerçekleşen kayıtlı brüt para giriş ve çıkışlarının farkıdır. Teklif cirosu veya net kâr değildir.";
+  const jobNote = "Onaylı tekliflerin iskonto sonrası KDV hariç satışı eksi işe bağlı gerçekleşmiş giderler ve verilmiş cam siparişi maliyeti. KDV oranı bilinen giderlerden KDV düşülür; bilinmeyen KDV tahmin edilmez. Cam ödemesi sipariş maliyetine ikinci kez eklenmez. Kayıt dışı maliyetler, diğer açık borçlar ve vergi yükü dahil değildir; net kâr değildir.";
+  const reportSpec = () => ({ name: "muhasebe-raporu-" + today, title: "Kayıtlı finans hareketleri ve iş farkı", subtitle: (dates.from ? dateTR(dates.from) : "Başlangıç") + " – " + (dates.to ? dateTR(dates.to) : dateTR(today)), summary: [["Para girişleri", tl(pl.inflow)], ["Para çıkışları", tl(pl.outflow)], ["Kayıtlı para farkı", tl(pl.net)]] as Array<[string, string]>, sheets: [
+    { name: "Para hareketleri", moneyCols: [1], rows: [["Kalem", "Tutar"], ["Brüt para girişleri", pl.inflow], ["Brüt para çıkışları", -pl.outflow], ["Kayıtlı para farkı", pl.net], ...cats.map((c) => ["Gider: " + c.category, -c.amount]), [], [cashNote]] },
+    { name: "Aylık", moneyCols: [1, 2, 3], rows: [["Ay", "Giren", "Çıkan", "Fark"], ...series.map((s) => [monthLabel(s.month, true), s.inflow, s.outflow, s.net])] },
     { name: "Nakit akışı", moneyCols: [1, 2, 3], rows: [["Ay", "Giren", "Çıkan", "Fark", "Durum"], ...flow.map((f) => [monthLabel(f.month, true), f.projected ? f.expectedIn : f.inflow, f.projected ? f.expectedOut : f.outflow, round2((f.projected ? f.expectedIn - f.expectedOut : f.inflow - f.outflow)), f.projected ? "Beklenen" : "Gerçekleşen"])] },
-    { name: "İş kârlılığı", moneyCols: [2, 3, 4, 5, 6], rows: [["İş", "Müşteri", "Tutar", "Tahsil edilen", "Kalan", "Maliyet", "Kâr", "Kâr %"], ...jobs.map((s) => [s.job.orderCode, s.job.customerName, s.total, s.collected, s.remaining, s.cost, s.profit, s.total ? round2((s.profit / s.total) * 100) : 0])] },
+    { name: "İş maliyet farkı", moneyCols: [2, 3, 4, 5, 6], rows: [jobColumns, ...jobRows, [], [jobNote]] },
     { name: "Gider kategorileri", moneyCols: catMonths.map((_, i) => i + 1).concat([catMonths.length + 1]), rows: [["Kategori", ...catMonths.map((m) => monthLabel(m, true)), "Toplam"], ...matrix.map((r) => [r.category, ...r.values, r.total])] },
-    ...(vatEnabled ? [{ name: "KDV", moneyCols: [1, 2, 3], rows: [["Ay", "Hesaplanan KDV", "İndirilecek KDV", "Fark"], ...vat.map((v) => [monthLabel(v.month, true), v.output, v.input, v.payable])] }] : []),
+    ...(vatEnabled ? [{ name: "KDV", moneyCols: [1, 2, 3], rows: [["Ay", "Hesaplanan KDV", "İndirilecek KDV", "Fark"], ...vat.map((v) => [monthLabel(v.month, true), v.output, v.input, v.payable]), [], ["Kayıtlı para hareketlerinin KDV oranlarından hesaplanır; resmî beyanname değildir."]] }] : []),
   ] });
-  const exportAll = () => exportExcel("muhasebe-raporu-" + today, [
-    { name: "Kar-Zarar", rows: [["Dönem", (dates.from || "Başlangıç") + " – " + (dates.to || today)], ["Tahsilat ve gelirler", pl.income + pl.adjIn], ["İadeler", -pl.refund - pl.adjOut], ["Net gelir", pl.revenue], ["Giderler", -pl.expense], ["Net kâr / zarar", pl.net], [], ["Gider kategorisi", "Tutar"], ...cats.map((c) => [c.category, c.amount])] },
-    { name: "Aylik", rows: [["Ay", "Giren", "Çıkan", "Fark", "Kâr"], ...series.map((s) => [monthLabel(s.month, true), s.inflow, s.outflow, s.net, s.profit])] },
-    { name: "Is Karliligi", rows: [["İş", "Müşteri", "Tutar", "Tahsil edilen", "Kalan", "Maliyet", "Kâr", "Kâr %"], ...jobs.map((s) => [s.job.orderCode, s.job.customerName, s.total, s.collected, s.remaining, s.cost, s.profit, s.total ? round2((s.profit / s.total) * 100) : 0])] },
-    ...(vatEnabled ? [{ name: "KDV", rows: [["Ay", "Hesaplanan KDV", "İndirilecek KDV", "Fark"], ...vat.map((v) => [monthLabel(v.month, true), v.output, v.input, v.payable])] }] : []),
-  ]);
   return (
     <div className="fx-stack-lg">
-      <Segmented<"profit" | "cash" | "expenses" | "jobs" | "vat"> label="Rapor bölümleri" value={report} onChange={setReport} options={[{value:"profit",label:"Kârlılık"},{value:"cash",label:"Nakit akışı"},{value:"expenses",label:"Giderler"},{value:"jobs",label:"İş kârlılığı"},...(vatEnabled ? [{value:"vat" as const,label:"KDV"}] : [])]} />
+      <Segmented<"profit" | "cash" | "expenses" | "jobs" | "vat"> label="Rapor bölümleri" value={report} onChange={setReport} options={[{value:"profit",label:"Para hareketi"},{value:"cash",label:"Nakit akışı"},{value:"expenses",label:"Giderler"},{value:"jobs",label:"İş maliyet farkı"},...(vatEnabled ? [{value:"vat" as const,label:"KDV"}] : [])]} />
       <div className="fx-ledger-tools">
         {report === "profit" && <div className="fx-chips is-select is-scroll">{([["month", "Bu ay"], ["last", "Geçen ay"], ["year", "Bu yıl"], ["custom", "Tarih aralığı"]] as Array<[Range, string]>).map(([v, l]) => <button key={v} type="button" className={range === v ? "is-active" : ""} aria-pressed={range === v} onClick={() => setRange(v)}>{l}</button>)}</div>}
         <ExportMenu company={props.company} label="Raporu indir" build={reportSpec} />
@@ -583,12 +585,13 @@ function ReportsPane(props: FinanceModuleProps) {
       {report === "profit" && range === "custom" && <div className="fx-grid2"><Field label="Başlangıç"><input className="fx-input" type="date" value={custom.from} onChange={(e) => setCustom({ ...custom, from: e.target.value })} /></Field><Field label="Bitiş"><input className="fx-input" type="date" value={custom.to} onChange={(e) => setCustom({ ...custom, to: e.target.value })} /></Field></div>}
       {report === "profit" && <div className="fx-grid2 is-top">
         <section className="fx-panel">
-          <header><h2><TrendingUp className="w-4 h-4" /> Kâr – zarar</h2></header>
+          <header><h2><TrendingUp className="w-4 h-4" /> Kayıtlı para hareketleri</h2></header>
+          <p className="fx-hint">{cashNote}</p>
           <ul className="fx-pl">
-            <li><span>Tahsilat ve gelirler</span><b className="is-in">{tl(pl.income + pl.adjIn)}</b></li>
-            {pl.refund + pl.adjOut > 0 && <li><span>İadeler</span><b className="is-out">−{tl(pl.refund + pl.adjOut)}</b></li>}
-            <li><span>Giderler</span><b className="is-out">−{tl(pl.expense)}</b></li>
-            <li className="is-total"><span>{pl.net >= 0 ? "Net kâr" : "Net zarar"}</span><b className={pl.net >= 0 ? "is-in" : "is-out"}>{tl(pl.net)}</b></li>
+            <li><span>Brüt para girişleri</span><b className="is-in">{tl(pl.income + pl.adjIn)}</b></li>
+            {pl.refund + pl.adjOut > 0 && <li><span>İadeler ve eksi düzeltmeler</span><b className="is-out">−{tl(pl.refund + pl.adjOut)}</b></li>}
+            <li><span>Gider çıkışları</span><b className="is-out">−{tl(pl.expense)}</b></li>
+            <li className="is-total"><span>Para farkı</span><b className={pl.net >= 0 ? "is-in" : "is-out"}>{tl(pl.net)}</b></li>
           </ul>
           {cats.length > 0 && <><h3 className="fx-sub">Giderlerin dağılımı</h3><ul className="fx-catbars">{cats.map((c) => <li key={c.category}><span>{c.category}</span><Progress value={pl.expense ? (c.amount / pl.expense) * 100 : 0} label={c.category + " gider payı"} /><b>{tl(c.amount)}</b></li>)}</ul></>}
         </section>
@@ -611,18 +614,18 @@ function ReportsPane(props: FinanceModuleProps) {
         </tbody></table></div> : <Empty icon={TrendingDown} title="Gider yok" text="Son 6 ayda kaydedilmiş gider bulunmuyor." />}
       </section>}
       {report === "jobs" && <section className="fx-panel">
-        <header><h2><Briefcase className="w-4 h-4" /> İş kârlılığı</h2></header>
-        <p className="fx-hint">Bir gideri “işin maliyeti” olarak bağladığınızda burada o işin kârı hesaplanır.</p>
-        {jobs.length ? <div className="fx-table-wrap"><table className="fx-table"><thead><tr><th>İş</th><th className="n">Tutar</th><th className="n">Maliyet</th><th className="n">Kâr</th><th className="n">%</th></tr></thead><tbody>
-          {jobs.map((s) => <tr key={s.job.id}><td><b>{s.job.customerName}</b><small>{s.job.orderCode}</small></td><td className="n">{tl(s.total)}</td><td className="n">{tl(s.cost)}</td><td className={"n " + (s.profit >= 0 ? "is-in" : "is-out")}>{tl(s.profit)}</td><td className="n">{s.total ? Math.round((s.profit / s.total) * 100) : 0}</td></tr>)}
-        </tbody></table></div> : <Empty icon={Briefcase} title="Onaylı iş yok" text="Teklif onaylandığında iş kârlılığı burada görünür." />}
+        <header><h2><Briefcase className="w-4 h-4" /> İş maliyet farkı</h2></header>
+        <p className="fx-hint">{jobNote} Kayıtlı maliyet yoksa veya verilmiş bir cam siparişinin fiyatı doğrulanamıyorsa fark gösterilmez.</p>
+        {jobs.length ? <div className="fx-table-wrap"><table className="fx-table"><thead><tr><th>İş</th><th className="n">Satış (KDV hariç)</th><th className="n">Kayıtlı maliyet</th><th className="n">Fark</th><th className="n">%</th></tr></thead><tbody>
+          {jobs.map((s) => <tr key={s.job.id}><td><b>{s.job.customerName}</b><small>{s.job.orderCode}</small></td><td className="n">{tl(s.saleExVat)}</td><td className="n">{s.recordedCostCount ? tl(s.cost) : "Kayıt yok"}{s.unknownGlassCostCount > 0 && <small className="is-out">{s.unknownGlassCostCount} cam maliyeti eksik</small>}</td><td className={"n " + (s.recordedMargin >= 0 ? "is-in" : "is-out")}>{s.recordedCostCount && !s.unknownGlassCostCount ? tl(s.recordedMargin) : "—"}</td><td className="n">{s.recordedCostCount && !s.unknownGlassCostCount && s.saleExVat > 0 ? Math.round((s.recordedMargin / s.saleExVat) * 100) : "—"}</td></tr>)}
+        </tbody></table></div> : <Empty icon={Briefcase} title="Onaylı iş yok" text="Teklif onaylandığında kayıtlı maliyet farkı burada görünür." />}
       </section>}
       {report === "vat" && vatEnabled && <section className="fx-panel">
         <header><h2><FileText className="w-4 h-4" /> KDV özeti (son 6 ay)</h2></header>
         <div className="fx-table-wrap"><table className="fx-table"><thead><tr><th>Ay</th><th className="n">Hesaplanan</th><th className="n">İndirilecek</th><th className="n">Fark</th></tr></thead><tbody>
           {vat.map((v) => <tr key={v.month}><td>{monthLabel(v.month, true)}</td><td className="n">{tl(v.output)}</td><td className="n">{tl(v.input)}</td><td className="n">{tl(v.payable)}</td></tr>)}
         </tbody></table></div>
-        <p className="fx-hint">Yalnızca KDV oranı girilmiş kayıtlar hesaba katılır. Resmî beyanname için muhasebecinize danışın.</p>
+        <p className="fx-hint">Yalnızca KDV oranı girilmiş gerçekleşen para hareketleri hesaba katılır. Bu nakit kayıtlarından türetilen bir özettir; resmî beyanname değildir.</p>
       </section>}
     </div>
   );

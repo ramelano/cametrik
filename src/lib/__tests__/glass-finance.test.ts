@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {glassPaymentAccountNote,linkedGlassFinanceEntries} from "../glass-finance";
+import {glassPaymentAccountNote,linkedGlassFinanceEntries,recordedGlassJobCosts} from "../glass-finance";
 import {normalizeGlassOrder,supplierPayableTotal,type GlassOrderPayment} from "../glass-order";
 import {accountBalances} from "../../finance/model";
 import {noticeTone} from "../notifications";
@@ -15,6 +15,14 @@ describe("single-source glass finance",()=>{
   expect(ledger).toHaveLength(1);
   expect(accountBalances([{id:"cash",name:"Kasa",type:"cash",openingBalance:5000,sortOrder:0}],ledger,[],"cash").total).toBe(4000);
   expect(linkedGlassFinanceEntries([order],[pay],ledger)).toEqual([]);
+ });
+ it("links settlement expense to the approved quote, while recognizing issued order cost independently of payment",()=>{
+  const linked={...order,quoteId:"q1",quoteCode:"PRJ1",vatEnabled:true,vatRate:20};
+  expect(linkedGlassFinanceEntries([linked],[pay],[])[0]).toMatchObject({quoteId:"q1",quoteCode:"PRJ1",amount:1000,kind:"expense"});
+  expect(recordedGlassJobCosts([linked],[],[pay])).toEqual([{quoteId:"q1",quoteCode:"PRJ1",cost:4000,paymentEntryIds:["p"]}]);
+  expect(recordedGlassJobCosts([linked],[],[])[0].cost).toBe(4000);
+  expect(recordedGlassJobCosts([{...linked,unitPriceOverride:null}],[],[pay])[0]).toMatchObject({unknownCost:true,cost:0});
+  expect(recordedGlassJobCosts([{...linked,orderStatus:"draft"},{...linked,isDeleted:true}],[],[pay])).toEqual([]);
  });
  it("does not backfill old payments or deleted payments",()=>{
   expect(linkedGlassFinanceEntries([order],[{...pay,note:""},{...pay,isDeleted:true}],[])).toEqual([]);

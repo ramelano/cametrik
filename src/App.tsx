@@ -6,7 +6,7 @@ import { useDesktopNavigation } from "./lib/use-desktop-navigation";
 import RailTooltip from "./components/RailTooltip";
 import FirmLogoUpload from "./components/FirmLogoUpload";
 import type { LogoChoice } from "./lib/logo-background";
-import { linkedGlassFinanceEntries, glassPaymentAccountId } from "./lib/glass-finance";
+import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan, materialPreviewCost } from "./lib/giosafe-materials";
 import { matchingDocumentReference, selectedDocumentReference, documentStockMm, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
@@ -30,7 +30,7 @@ const MoneyDialog = lazy(() => import("./finance/MoneyDialog").then((m) => ({ de
 function FinanceChunkFallback({ overlay = false }: { overlay?: boolean }) {
   return <div className={overlay ? "no-print fixed inset-0 z-[70] bg-black/60 flex items-center justify-center" : "max-w-[1440px] mx-auto px-3 sm:px-6 py-10 flex justify-center"} role="status" aria-live="polite"><span className="mh-spinner-row"><span className="mh-spinner" aria-hidden="true" />Ön muhasebe yükleniyor…</span></div>;
 }
-import { EMPTY_EXTRAS, accountBalances, activeAccounts, chequePortfolioId, computeReceivables, defaultAccountId as defaultFinanceAccountId, depositEntriesToCreate, isLocked, recurringToGenerate, todayTR, type FinanceEntry, type FinanceExtras } from "./finance/model";
+import { EMPTY_EXTRAS, accountBalances, activeAccounts, chequePortfolioId, computeReceivables, defaultAccountId as defaultFinanceAccountId, depositEntriesToCreate, isLocked, installmentRemaining, reconcileInstallmentPayments, signedAmount, recurringToGenerate, todayTR, type FinanceEntry, type FinanceExtras } from "./finance/model";
 import type { MoneyExtra } from "./finance/MoneyDialog";
 import { ExportMenu } from "./finance/ExportMenu";
 import { buildFullExport } from "./finance/fullExport";
@@ -39,12 +39,12 @@ import { createReceiptApi } from "./finance/receipts";
 import "./finance/finance.css";
 import { friendlyErrorMessage } from "./lib/friendly-error";
 import { calcQuoteTotals as calcQuoteTotalsPure } from "./lib/pricing";
-import { studioProfit, quoteNetSales, planStudioTargetPrices } from "./lib/studio-profit";
+import { studioProfit, readCostEstimate, costSignature, planStudioTargetPrices } from "./lib/studio-profit";
 import { applyProfitMargin, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
 import { optimizeProfileCuts as optimizeProfileCutsLib } from "./lib/cutting";
-import { estimateQuoteProfit, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
+import { estimateItemCostPerM2, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
 import { fetchGlassCloud, mergeGlassCloud, readLocalGlassBundle, syncGlassCloud, writeLocalGlassBundle } from "./lib/glass-store";
-import { quoteGlassEstimates, buildGlassOrderFromQuote, findLiveGlassOrderForQuote, normalizeGlassOrder, normalizeGlassPayment, normalizeSupplierPrice, orderBalance, starterSupplierPrices, supplierPayableTotal, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./lib/glass-order";
+import { quoteGlassEstimates, buildGlassOrderFromQuote, findLiveGlassOrderForQuote, normalizeGlassOrder, normalizeGlassPayment, normalizeSupplierPrice, matchSupplierPrice, hasRecordedGlassCost, orderBalance, supplierPayableTotal, type GlassOrder, type GlassOrderPayment, type GlassSupplierPrice } from "./lib/glass-order";
 import { WorkshopSettingsCard } from "./glass/WorkshopSettingsCard";
 import { QuoteFilters, QuoteMoney, type QuoteStatusFilter } from "./glass/QuoteFilters";
 import { AUTH_MODE, SESSION_RENEW_MESSAGE, authSessionMatches, clearAppSession, currentAuthUsername, readAppSession, readAuthSession, routeAllowed, signInTenant, signOutTenant, writeAppSession } from "./lib/auth";
@@ -2156,6 +2156,9 @@ export default function App() {
   const [travelCost, setTravelCost] = useState(0);
   const [teamSize, setTeamSize] = useState(2);
   const [workDays, setWorkDays] = useState(1);
+  const [materialCostOverride, setMaterialCostOverride] = useState<number | null>(null);
+  const [materialOverrideGeometry, setMaterialOverrideGeometry] = useState("");
+  const [refreshCostEstimate, setRefreshCostEstimate] = useState(false);
   const [targetProfit, setTargetProfit] = useState(185000);
   const [priceMode, setPriceMode] = useState("unit");
   const [siteMode, setSiteMode] = useState(false);
@@ -2383,8 +2386,8 @@ export default function App() {
           if (!cancelled) {
             setGlassCloudSupported(remoteGlass.supported);
             const localGlass = readLocalGlassBundle(username);
-            const mergedGlass = mergeGlassCloud(localGlass, remoteGlass);
-            setGlassPrices(mergedGlass.prices.length ? mergedGlass.prices : starterSupplierPrices());
+            const mergedGlass = mergeGlassCloud(localGlass, remoteGlass, tenant.id);
+            setGlassPrices(mergedGlass.prices);
             setGlassOrders(mergedGlass.orders.map(normalizeGlassOrder));
             setGlassPayments(mergedGlass.payments.map(normalizeGlassPayment));
             if (remoteGlass.workshop) setWorkshopSettings(normalizeWorkshopSettings(remoteGlass.workshop));
@@ -2436,17 +2439,6 @@ export default function App() {
       setOpeningDirection(found.id==="slide-leon-surme"?"Çift Yönlü Kayar":defaultOpeningDirection(found.mechType));
     }
   };
-
-  const automaticUnitPrice = useMemo(() => {
-    const glassBase = { "8mm": 850, "10mm": 1100, "4+12+4": 1850, "4+22+4": 2000, "4+16+4": 2150 }[glassType] || 850;
-    const glassExtra = { "Şeffaf": 0, "Füme": 100, "Şeffaf+Füme": 100, "Bronz": 100, "Mavi": 150, "Yeşil": 150, "Buzlu": 120 }[glassColor] || 0;
-    const motorExtra = motorized ? (activeSeriesObj.mechType === "giyotin" ? 900 : 450) : 0;
-    const aluminumCost = activeSeriesObj.weightPerM2 * Number(firmSettings.aluminumKgPrice || 0);
-    const glassPriceAdjustment = Number(firmSettings.glassPricePerM2 ?? 850) - 850;
-    const cost = activeSeriesObj.baseCostPerM2 + glassBase + glassExtra + motorExtra + aluminumCost * 0.15 + glassPriceAdjustment;
-    const tierMargin = profitPctForTier(workshopSettings, profitTier);
-    return applyProfitMargin(cost, Number.isFinite(tierMargin) ? tierMargin : Number(firmSettings.defaultProfitMargin || 0));
-  }, [activeSeriesObj, glassType, glassColor, motorized, firmSettings.aluminumKgPrice, firmSettings.defaultProfitMargin, firmSettings.glassPricePerM2, workshopSettings, profitTier]);
 
   const currentDraftItem = useMemo(() => {
     const areaM2 =
@@ -2506,7 +2498,7 @@ export default function App() {
     selectedArchiveCustomerId: selectedArchiveCustomer?.id || "", selectedCategory, facadeName, selectedSeriesId, widthCm, heightCm,
     panels, openingDirection, angleDeg, quantity, glassType, glassColor, aluminumColor, motorized, customUnitPrice, glassReferenceId, basketItems,
     discountPercent, vatIncluded, showValidity, validityDays, quoteTerms, siteCity, travelCost, teamSize, workDays, profitTier,
-    targetProfit, priceMode, siteMode };
+    targetProfit, priceMode, siteMode, materialCostOverride, materialOverrideGeometry, refreshCostEstimate };
   const draftSignature = JSON.stringify(draftValues);
   if (draftBaselineRef.current === null) draftBaselineRef.current = draftSignature;
   const draftIsDirty = draftBaselineRef.current !== draftSignature;
@@ -2524,7 +2516,7 @@ export default function App() {
       glassType: setGlassType, glassColor: setGlassColor, aluminumColor: setAluminumColor, motorized: setMotorized, customUnitPrice: setCustomUnitPrice, glassReferenceId: setGlassReferenceId,
       basketItems: setBasketItems, discountPercent: setDiscountPercent, vatIncluded: setVatIncluded, showValidity: setShowValidity,
       validityDays: setValidityDays, quoteTerms: setQuoteTerms, siteCity: setSiteCity, travelCost: setTravelCost, teamSize: setTeamSize,
-      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, priceMode: setPriceMode, siteMode: setSiteMode };
+      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, priceMode: setPriceMode, siteMode: setSiteMode, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate };
     Object.entries(setters).forEach(([k, setter]) => { if (Object.prototype.hasOwnProperty.call(values, k)) setter(values[k]); });
     setSelectedArchiveCustomer(customers.find(c => c.id === values.selectedArchiveCustomerId) || null);
   };
@@ -2538,7 +2530,7 @@ export default function App() {
       glassColor: "Şeffaf+Füme", aluminumColor: "Antrasit Gri", motorized: system.mechType === "giyotin", customUnitPrice: system.defaultUnitPrice,
       basketItems: [], discountPercent: 0, vatIncluded: workshopSettings.vatOnProjects, showValidity: true, validityDays: 7,
       quoteTerms: firmSettings.termsTemplate, siteCity: firmSettings.cityTariffs?.[0]?.city || "Merkez", travelCost: 0, teamSize: 2,
-      workDays: 1, profitTier: "retail", targetProfit: 0, priceMode: "unit", siteMode: false });
+      workDays: 1, profitTier: "retail", targetProfit: 0, priceMode: "unit", siteMode: false, materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false });
     setSelectedArchiveCustomer(prefillCustomer || null);
     draftBaselineRef.current = null;
   };
@@ -2681,12 +2673,28 @@ export default function App() {
     return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, quotes.find(q => q.id === editingQuoteId)?.vatRate ?? firmSettings.vatRate);
   }, [effectiveItems, discountPercent, vatIncluded, firmSettings.vatRate, quotes, editingQuoteId]);
 
-  const studioCostSummary = studioProfit(effectiveItems, SYSTEM_SERIES, {
-    glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850), travelCost, teamSize, workDays,
+  const estimateSettings = {
+    glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850),
+    aluminumKgPrice: Number(firmSettings.aluminumKgPrice || 0), workshop: workshopSettings,
     dailyAllowance: Number(firmSettings.dailyAllowance || 0),
-  }, financialSummary);
+  };
+  const materialGeometry = (items) => costSignature(items, { travelCost: 0, teamSize: 0, workDays: 0 });
+  const currentMaterialGeometry = materialGeometry(effectiveItems);
+  const invalidMaterialOverride = materialCostOverride !== null && (!Number.isFinite(materialCostOverride) || materialCostOverride <= 0 || materialOverrideGeometry !== currentMaterialGeometry);
+  const savedQuoteCost = (q) => {
+    const estimate = readCostEstimate(q?.costEstimate);
+    return estimate && readCostEstimate(estimate, costSignature(q.items || [], {
+      travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), materialOverride: estimate.materialOverride,
+    }));
+  };
+  const existingCostEstimate = savedQuoteCost(quotes.find(q => q.id === editingQuoteId));
+  const studioCostSummary = studioProfit(effectiveItems, SYSTEM_SERIES, {
+    ...estimateSettings, travelCost, teamSize, workDays,
+    materialOverride: invalidMaterialOverride ? null : materialCostOverride,
+  }, financialSummary, refreshCostEstimate ? undefined : existingCostEstimate);
 
   const applyTargetProfit = () => {
+    if (invalidMaterialOverride) { showToast("Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.", "warning"); return; }
     if (effectiveItems.some(item => quoteItemFieldErrors(item).some(error => error.field !== "unitPrice"))) {
       showToast("Hedef kârı uygulamak için teklif kalemlerinin ölçü ve adetlerini kontrol edin.", "warning");
       return;
@@ -2740,9 +2748,13 @@ export default function App() {
   const allFinanceEntries = useMemo(() => [...financeEntries as FinanceEntry[], ...projectedGlassEntries], [financeEntries, projectedGlassEntries]);
   const isLinkedGlassEntry = (id: string) => glassPayments.some(p => p.id === id && !p.isDeleted && glassPaymentAccountId(p));
   const todayDate = todayTR();
-  const financeJobs = useMemo(() => approvedQuotes.map((quote) => ({ id: String(quote.id), orderCode: String(quote.orderCode || ""), customerName: String(quote.customerName || ""), total: quoteTotal(quote), date: quote.date, projectTitle: quote.projectTitle || "" })), [approvedQuotes]);
+  const financeJobs = useMemo(() => approvedQuotes.map((quote) => {
+    const totals = quoteTotalsOf(quote);
+    return { id: String(quote.id), orderCode: String(quote.orderCode || ""), customerName: String(quote.customerName || ""), total: totals.grandTotal, saleExVat: totals.grandTotal - totals.vatAmount, date: quote.date, projectTitle: quote.projectTitle || "" };
+  }), [approvedQuotes, firmSettings.vatRate]);
+  const issuedGlassCosts = useMemo(() => recordedGlassJobCosts(glassOrders, glassPrices, glassPayments), [glassOrders, glassPrices, glassPayments]);
   const financeCustomers = useMemo(() => customers.map((customer) => ({ id: String(customer.id), name: String(customer.name || "") })), [customers]);
-  const receivables = useMemo(() => computeReceivables(financeJobs, allFinanceEntries, financeCustomers), [financeJobs, allFinanceEntries, financeCustomers]);
+  const receivables = useMemo(() => computeReceivables(financeJobs, allFinanceEntries, financeCustomers, issuedGlassCosts), [financeJobs, allFinanceEntries, financeCustomers, issuedGlassCosts]);
   const financeDefaultAccountId = defaultFinanceAccountId(firmSettings.username);
   const financeChequeAccountId = chequePortfolioId(firmSettings.username);
   const financeLockedUntil = String(firmSettings.financeLockedUntil || "");
@@ -2754,6 +2766,7 @@ export default function App() {
   // "Bugün / Bu ay" bakış kartı: yalnız cihazdaki teklif ve mali hareketlerden hesaplanır.
   const liveGlassOrders = useMemo(() => glassOrders.filter((row) => !row.isDeleted), [glassOrders]);
   const glassDebt = useMemo(() => supplierPayableTotal(liveGlassOrders, glassPrices, glassPayments), [liveGlassOrders, glassPrices, glassPayments]);
+  const unknownGlassDebt = liveGlassOrders.filter(order => order.orderStatus !== "draft" && !hasRecordedGlassCost(order, glassPrices)).length;
   const homeGlance = useMemo(() => summarizeHome(
     quotes.map((q) => ({ ...q, total: quoteTotal(q) })),
     allFinanceEntries,
@@ -3117,7 +3130,7 @@ export default function App() {
       customerPhone: persistPhone(customerPhone),
       customerAddress: customerAddress.trim(), vatIncluded, vatRate: existing?.vatRate ?? firmSettings.vatRate,
       showValidity, validityDays, discountPercent: Number(discountPercent) || 0, terms: quoteTerms, items: itemsToSave,
-      siteCity, travelCost, teamSize, workDays,
+      siteCity, travelCost, teamSize, workDays, costEstimate: studioCostSummary.estimate,
     }, targetStatus);
   };
 
@@ -3182,6 +3195,8 @@ export default function App() {
 
   const saveQuote = () => {
     if (!checkQuoteForm("save")) return;
+    if (invalidMaterialOverride) { setStudioStep(2); showToast("Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.", "warning"); return; }
+    if (![travelCost, teamSize, workDays, firmSettings.dailyAllowance].every(v => Number.isFinite(Number(v)) && Number(v) >= 0)) { setStudioStep(2); showToast("Yol ve ekip maliyeti, eleman sayısı ve süreyi kontrol edin.", "warning"); return; }
     const { existing, contact } = currentQuoteContact();
     if (contact.error) return;
     const targetStatus = quoteStatusOnSave(existing);
@@ -3194,7 +3209,7 @@ export default function App() {
       setWorkshopSettings(prev => ({ ...prev, projectCodeNext: Math.max(Number(prev.projectCodeNext || 1), savedNumber + 1) }));
     }
     discardStoredDraft();
-    setEditingQuoteId(qObj.id); setEditingItemId(null); setBasketItems(qObj.items); setCustomerName(qObj.customerName); setCustomerPhone(qObj.customerPhone);
+    setEditingQuoteId(qObj.id); setRefreshCostEstimate(false); setEditingItemId(null); setBasketItems(qObj.items); setCustomerName(qObj.customerName); setCustomerPhone(qObj.customerPhone);
     draftBaselineRef.current = null;
     setQuoteSearch(""); setQuoteSystemFilter("Tümü"); setApprovedStage("Tümü");
     setQuoteStatusFilter(targetStatus);
@@ -3304,7 +3319,8 @@ export default function App() {
     setSelectedArchiveCustomer(customers.find(c => customerNameKey(c.name) === customerNameKey(q.customerName)) || null);
     setSiteMode(false); setPriceMode("unit"); setProfitTier("retail"); setTargetProfit(0);
     setSiteCity(q.siteCity || firmSettings.cityTariffs?.[0]?.city || "Merkez");
-    setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize) || 2); setWorkDays(Number(q.workDays) || 1);
+    setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize ?? 2)); setWorkDays(Number(q.workDays ?? 1));
+    setRefreshCostEstimate(false); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
     setOrderCode(q.orderCode);
     setProjectTitle(q.projectTitle);
     setCustomerName(q.customerName);
@@ -3385,6 +3401,7 @@ export default function App() {
   };
 
   const addFinanceEntry = (entry) => {
+    if (isLocked(entry.date || todayDate, financeLockedUntil)) { showToast("Bu tarih kapanmış döneme ait; kayıt kaydedilmedi."); return false; }
     const amount = Number(entry.amount);
     if (!Number.isFinite(amount) || amount <= 0) { showToast("Tutar sıfırdan büyük olmalıdır."); return false; }
     setFinanceEntries((prev) => [{
@@ -3411,6 +3428,7 @@ export default function App() {
     setLedgerAmount(""); setLedgerDescription(""); setLedgerDueDate(""); setLedgerPaymentMethod("Nakit");
   };
   const closeFinanceEntry = (entry) => {
+    if (isLocked(entry.date, financeLockedUntil)) { showToast("Bu kayıt kapanmış döneme ait; dönem kilidini açın."); return; }
     setFinanceEntries((prev) => prev.map((item) => item.id === entry.id ? { ...item, isClosed: true, updatedAt: new Date().toISOString() } : item));
     showToast("Vadeli hareket tahsil edildi / kapatıldı olarak işaretlendi.");
   };
@@ -3418,6 +3436,7 @@ export default function App() {
   const deleteFinanceEntry = (entry) => {
     if (isLinkedGlassEntry(entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; }
     if (isLocked(entry.date, financeLockedUntil)) { showToast("Bu kayıt kapanmış döneme ait; silmek için Ön Muhasebe › Ayarlar'dan dönem kilidini açın."); return; }
+    if (entry.chequeId && financeExtras.cheques.some(c=>c.id===entry.chequeId&&!c.isDeleted&&c.status!=="portfolio")) { showToast("İşlem görmüş çek/senet hareketi tek başına silinemez; önce çek/senet işlemini düzeltin."); return; }
     const amountSummary = `₺${Number(entry.amount || 0).toLocaleString("tr-TR")}`;
     const dateSummary = entry.date || "Tarihsiz";
     const customerSummary = entry.customerName || "Genel hareket";
@@ -3429,8 +3448,9 @@ export default function App() {
         setFinanceEntries((prev) => prev.filter((item) => item.id !== entry.id));
         setDeletedFinanceIds((prev) => prev.includes(entry.id) ? prev : [...prev, entry.id]);
         recordFinanceDeletion(firmSettings.username, String(entry.id));
-        // Taksitten tahsil edilmiş kayıt silinirse taksit yeniden "açık" olur.
-        if (entry.installmentId) setFinanceExtras((prev) => ({ ...prev, installments: prev.installments.map((item) => item.id === entry.installmentId && item.paidEntryId === entry.id ? { ...item, status: "open", paidEntryId: "", updatedAt: new Date().toISOString() } : item) }));
+        // Recompute the affected plan from all surviving allocations (partial payments included).
+        const planIds = [entry.installmentId, ...financeExtras.installments.filter(item=>item.paidEntryId===entry.id).map(item=>item.id)];
+        if (planIds.some(Boolean)) setFinanceExtras(prev=>({...prev,installments:reconcileInstallmentPayments(prev.installments,financeEntries.filter(item=>item.id!==entry.id),planIds,new Date().toISOString())}));
         if (entry.attachmentPath && financeReceipts) void financeReceipts.remove(entry.attachmentPath).catch(() => undefined);
         // Portföydeki bir çekin giriş kaydı silinirse çek de listeden kalkar.
         if (entry.chequeId) setFinanceExtras((prev) => ({ ...prev, cheques: prev.cheques.map((item) => item.id === entry.chequeId && item.entryId === entry.id ? { ...item, isDeleted: true, deletedAt: new Date().toISOString(), updatedAt: new Date().toISOString() } : item) }));
@@ -3441,9 +3461,25 @@ export default function App() {
 
   // Ön muhasebe: kayıt ekle/düzenle (Para Geldi / Para Çıktı formundan).
   const saveFinanceRecord = (entry: FinanceEntry, extra?: MoneyExtra) => {
-    if (isLinkedGlassEntry(entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; }
-    const isNew = !financeEntries.some((item) => item.id === entry.id);
-    if (isLocked(entry.date, financeLockedUntil)) { showToast("Bu tarih kapanmış döneme ait; kayıt kaydedilmedi."); return; }
+    if (isLinkedGlassEntry(entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return false; }
+    const previous = financeEntries.find(item => item.id === entry.id);
+    const isNew = !previous;
+    if (isLocked(entry.date, financeLockedUntil) || (previous && isLocked(previous.date, financeLockedUntil))) { showToast("Bu tarih kapanmış döneme ait; kayıt kaydedilmedi."); return false; }
+    if (entry.installmentId) {
+      const installment = financeExtras.installments.find(item=>item.id===entry.installmentId);
+      const reversal = entry.kind==="refund" && entry.category==="Karşılıksız çek/senet" && entry.chequeId;
+      if (!installment || installment.isDeleted || (installment.status==="cancelled" && !reversal)) { showToast("Bu taksit kapatılmış veya iptal edilmiş; kayıt kaydedilmedi."); return false; }
+      const directedAmount = (installment.direction==="in"?1:-1)*signedAmount(entry);
+      const limit = installmentRemaining(installment,financeEntries,entry.id);
+      // A genuine returned cheque is an explicit reversal, not an additional payment.
+      if ((!reversal && directedAmount<=0) || directedAmount>limit) { showToast("Taksit ödemesi doğru yönde ve kalan tutarı aşmadan yapılmalıdır."); return false; }
+      if (previous?.installmentId && previous.installmentId!==entry.installmentId) { showToast("Bağlı taksit değiştirilemez."); return false; }
+      entry = {...entry,quoteId:installment.quoteId || "",quoteCode:installment.quoteCode || "",customerName:installment.customerName,customerId:installment.customerId || entry.customerId || ""};
+    }
+    if (previous?.chequeId) {
+      const cheque = financeExtras.cheques.find(c=>c.id===previous.chequeId&&!c.isDeleted);
+      if (cheque && (cheque.status !== "portfolio" || previous.amount !== entry.amount || previous.kind !== entry.kind || previous.paymentMethod !== entry.paymentMethod)) { showToast("Çek/senet bağlı hareketinin tutarı, türü veya ödeme şekli buradan değiştirilemez. Çek/senet kaydını kontrol edin."); return false; }
+    }
     if (extra?.cheque) {
       const cheque = extra.cheque;
       setFinanceExtras((prev) => {
@@ -3457,17 +3493,22 @@ export default function App() {
       const normalized = normalizeFinanceEntry(entry);
       return prev.some((item) => item.id === entry.id) ? prev.map((item) => item.id === entry.id ? normalized : item) : [normalized, ...prev];
     });
-    if (entry.installmentId) setFinanceExtras((prev) => ({ ...prev, installments: prev.installments.map((item) => item.id === entry.installmentId && item.status === "open" ? { ...item, status: "paid", paidEntryId: entry.id, updatedAt: new Date().toISOString() } : item) }));
+    const planIds = [entry.installmentId, previous?.installmentId, ...financeExtras.installments.filter(item=>item.paidEntryId===entry.id).map(item=>item.id)];
+    if (planIds.some(Boolean)) {
+      const nextEntries = [...financeEntries.filter(item=>item.id!==entry.id),normalizeFinanceEntry(entry)];
+      setFinanceExtras(prev=>({...prev,installments:reconcileInstallmentPayments(prev.installments,nextEntries,planIds,new Date().toISOString())}));
+    }
     setMoneyIntent(null);
     const job = entry.quoteId ? jobStatusById.get(entry.quoteId) : undefined;
     const incoming = entry.kind === "income" || entry.kind === "adjustment_in";
     showToast(isNew ? (incoming ? (job ? "Tahsilat kaydedildi; " + job.job.customerName + " alacağı güncellendi." : "Gelen para kaydedildi.") : "Çıkan para kaydedildi.") : "Kayıt güncellendi.");
+    return true;
   };
   const updateFinanceExtras = (fn: (prev: FinanceExtras) => FinanceExtras) => setFinanceExtras((prev) => fn(prev));
   const updateFinanceSettings = (patch: { financeVatEnabled?: boolean; financeDefaultVatRate?: number; financeLockedUntil?: string; financeReceiptPrefix?: string }) => setFirmSettings((prev) => ({ ...prev, ...patch }));
   const importFinanceEntries = (list: FinanceEntry[]) => {
     const existing = new Set(allFinanceEntries.map((item) => String(item.id)));
-    const fresh = list.filter((item) => !existing.has(String(item.id))).map((item) => normalizeFinanceEntry({ ...item, accountId: item.accountId || financeDefaultAccountId }));
+    const fresh = list.filter((item) => !existing.has(String(item.id)) && !isLocked(item.date,financeLockedUntil)).map((item) => normalizeFinanceEntry({ ...item, accountId: item.accountId || financeDefaultAccountId }));
     setFinanceEntries((prev) => [...fresh, ...prev]);
     showToast(fresh.length + " kayıt içe aktarıldı.");
   };
@@ -3497,13 +3538,14 @@ export default function App() {
     if (supabase && !tenantCloudReady) return;
     const existing = new Set(financeEntries.map((entry) => String(entry.id)));
     const deleted = new Set(deletedFinanceIds.map(String));
+    const deposits = quotes.filter((quote) => Number(quote.deposit || 0) > 0 && !isLocked(quote.date || todayDate,financeLockedUntil));
     const created = [
       ...recurringToGenerate(financeExtras.recurring, todayDate, existing, deleted),
-      ...depositEntriesToCreate(quotes.filter((quote) => Number(quote.deposit || 0) > 0), existing, deleted, todayDate),
-    ];
+      ...depositEntriesToCreate(deposits, existing, deleted, todayDate),
+    ].filter(entry=>!isLocked(entry.date,financeLockedUntil));
     if (created.length) setFinanceEntries((prev) => [...created.filter((entry) => !prev.some((item) => item.id === entry.id)).map(normalizeFinanceEntry), ...prev]);
-    if (quotes.some((quote) => Number(quote.deposit || 0) > 0)) setQuotes((prev) => prev.map((quote) => Number(quote.deposit || 0) > 0 ? { ...quote, deposit: 0 } : quote));
-  }, [viewMode, financeEnabled, tenantCloudReady, financeExtras.recurring, quotes, financeEntries, deletedFinanceIds, todayDate]);
+    if (deposits.length) setQuotes((prev) => prev.map((quote) => deposits.some(item=>item.id===quote.id) ? { ...quote, deposit: 0 } : quote));
+  }, [viewMode, financeEnabled, tenantCloudReady, financeExtras.recurring, quotes, financeEntries, deletedFinanceIds, todayDate, financeLockedUntil]);
 
   const handleLogoUpload = ({ file, dataUrl }: LogoChoice) => {
     if (supportReadOnlyRef.current) return;
@@ -3555,7 +3597,10 @@ export default function App() {
   }, [pdfQuote, firmSettings.vatRate]);
 
   const activeShowcase = SHOWCASE_SYSTEMS[showcaseIndex] || SHOWCASE_SYSTEMS[0];
-  const quoteProfitOf = (q) => estimateQuoteProfit(quoteNetSales(quoteTotalsOf(q)), Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, { aluminumKgPrice: Number(firmSettings.aluminumKgPrice || 0), glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850), workshop: workshopSettings });
+  const quoteProfitOf = (q) => studioProfit(Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, {
+    ...estimateSettings, travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1),
+    materialOverride: savedQuoteCost(q)?.materialOverride ?? null,
+  }, quoteTotalsOf(q), savedQuoteCost(q));
   const visibleQuoteList = (fallbackStatus: "pending" | "approved") => {
     const status = quoteStatusFilter === "all" ? "all" : fallbackStatus;
     return quotes.filter((q) => quoteInFormsFilter(q, status) && quoteMatchesSearch(q, quoteSearch) && quoteMatchesSystem(q, quoteSystemFilter) && (status !== "approved" || approvedStage === "Tümü" || (q.productionStage || "Üretimde") === approvedStage));
@@ -3982,7 +4027,7 @@ export default function App() {
                       <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("pending")}><span>{HOME_KPIS[0].label}</span><b>{homeGlance.pendingCount}</b><em>{formatMoney(homeGlance.pendingTotal)}</em></button>
                       {financeEnabled && <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("accounting")}><span>{HOME_KPIS[1].label}</span><b>{formatMoney(homeGlance.monthIncome)}</b><em>Bugün {formatMoney(homeGlance.todayIncome)}</em></button>}
                       {financeEnabled && <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("accounting")}><span>{HOME_KPIS[2].label}</span><b>{formatMoney(overallReceivables)}</b><em>{receivables.open.length} işte tahsilat bekliyor</em></button>}
-                      <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("glass")}><span>{HOME_KPIS[3].label}</span><b>{formatMoney(glassDebt)}</b><em>{liveGlassOrders.length} cam siparişi</em></button>
+                      <button type="button" className="lg-stat" onClick={() => requestMemberNavigation("glass")}><span>{HOME_KPIS[3].label}</span><b>{formatMoney(glassDebt)}</b><em>{unknownGlassDebt ? unknownGlassDebt + " sipariş fiyatı doğrulanmadı" : liveGlassOrders.length + " cam siparişi"}</em></button>
                     </div>
                   )}
                 </section>
@@ -4204,9 +4249,9 @@ export default function App() {
                         CEPHE / SİSTEM &amp; ÖLÇÜ TANIMLA
                       </span>
                       <span className="text-[11px] text-slate-400">
-                        Tahmini Maliyet:{" "}
+                        Tahmini malzeme (fire dahil):{" "}
                         <strong className="text-slate-200">
-                          ₺{(activeSeriesObj.baseCostPerM2 + Number(firmSettings.glassPricePerM2 ?? 850) - 850).toLocaleString("tr-TR")}/m²
+                          ₺{(estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100)).toLocaleString("tr-TR", {maximumFractionDigits: 2})}/m²
                         </strong>
                       </span>
                     </div>
@@ -4385,12 +4430,7 @@ export default function App() {
                           {(["dealer", "knockdown", "retail"] as ProfitTier[]).map((tier) => (
                             <button key={tier} type="button" onClick={() => {
                               setProfitTier(tier);
-                              const glassBase = { "8mm": 850, "10mm": 1100, "4+12+4": 1850, "4+22+4": 2000, "4+16+4": 2150 }[glassType] || 850;
-                              const glassExtra = { "Şeffaf": 0, "Füme": 100, "Şeffaf+Füme": 100, "Bronz": 100, "Mavi": 150, "Yeşil": 150, "Buzlu": 120 }[glassColor] || 0;
-                              const motorExtra = motorized ? (activeSeriesObj.mechType === "giyotin" ? 900 : 450) : 0;
-                              const aluminumCost = activeSeriesObj.weightPerM2 * Number(firmSettings.aluminumKgPrice || 0);
-                              const glassPriceAdjustment = Number(firmSettings.glassPricePerM2 ?? 850) - 850;
-                              const cost = activeSeriesObj.baseCostPerM2 + glassBase + glassExtra + motorExtra + aluminumCost * 0.15 + glassPriceAdjustment;
+                              const cost = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100);
                               setCustomUnitPrice(applyProfitMargin(cost, profitPctForTier(workshopSettings, tier)));
                             }} className={`rounded-lg px-2 py-1 text-[10px] font-bold border ${profitTier === tier ? "bg-amber-500 text-slate-950 border-amber-400" : "bg-slate-950 text-slate-300 border-slate-700"}`}>
                               {tier === "dealer" ? "Bayi" : tier === "knockdown" ? "Demonte" : "Perakende"} %{profitPctForTier(workshopSettings, tier)}
@@ -4479,18 +4519,28 @@ export default function App() {
                   </section>
                   <section className="ml-studio-step" aria-label="Fiyat ve teklif" hidden={studioStep !== 2}>
                   <details className="ml-disclosure"><summary>İç maliyet, ekip ve kâr analizi</summary>
-                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye Mesafe, Ekip Masrafı & Hedef Net Kâr</h3><button onClick={()=>setSiteMode(!siteMode)} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Montaj Süresi (Gün)<NumericInput min="1" value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Toplam Ekip Masrafı <div className="mt-2 text-sm font-bold text-sky-300">₺{(teamSize*workDays*Number(firmSettings.dailyAllowance||0)).toLocaleString("tr-TR")}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Net Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef net kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300" aria-label="Teklif kâr tahmini">Toplam iç maliyet ₺{studioCostSummary.totalCost.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Tahmini kâr ₺{studioCostSummary.profit.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Marj %{studioCostSummary.marginPct.toFixed(1)} <span className="text-slate-500">(KDV hariç; müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<><p className="text-xs text-slate-400">Hedef, teklifin tamamına iskonto sonrası ve KDV hariç uygulanır. Birim fiyatlar kuruşa yuvarlanır.</p><button type="button" onClick={applyTargetProfit} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button></>}</div></div>
+                  <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye, işçilik ve hedef kâr</h3><button onClick={()=>setSiteMode(!siteMode)} className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Montaj Süresi (Gün)<NumericInput min="1" value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Hesaplanan işçilik <div className="mt-2 text-sm font-bold text-sky-300">₺{studioCostSummary.team.toLocaleString("tr-TR")}</div></div></div><div className="flex flex-wrap gap-2 items-center"><button onClick={()=>setPriceMode(priceMode==="unit"?"target":"unit")} className="rounded-lg bg-slate-800 px-3 py-2 text-xs text-white">Mod: {priceMode==="unit"?"Birim Fiyat / Kâr (%)":"Hedef Tahmini Kâr (₺)"} • Değiştir</button>{priceMode==="target"?<label className="text-xs text-slate-300">Hedef tahmini kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="ml-2 w-36 rounded-lg bg-slate-950 border border-slate-800 px-2 py-1.5 text-white"/></label>:null}<div className="text-xs text-slate-300" aria-label="Teklif kâr tahmini">Toplam iç maliyet ₺{studioCostSummary.totalCost.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Tahmini kâr ₺{studioCostSummary.profit.toLocaleString("tr-TR", { maximumFractionDigits: 0 })} • Marj %{studioCostSummary.marginPct.toFixed(1)} <span className="text-slate-500">(KDV hariç; müşteri belgesinde gösterilmez)</span></div>{priceMode==="target"&&<><p className="text-xs text-slate-400">Hedef, tahmini toplam maliyet üzerinden iskonto sonrası ve KDV hariç uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p><button type="button" onClick={applyTargetProfit} className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-slate-950">Hedefi Fiyata Uygula</button></>}</div></div>
+                  <section className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-2" aria-label="Maliyet varsayımı">
+                    <h3 className="text-sm font-bold text-white">Malzeme maliyeti (KDV hariç)</h3>
+                    <p className="text-xs text-slate-400">Varsayılan model; seri, cam, motor, profil farkı ve fire için yaklaşık tarife kullanır. Gerçek alış fiyatı değildir. Seri baz tutarınız zaten bu kalemleri içeriyorsa, toplam malzeme tutarını elle girin.</p>
+                    <label className="block text-xs text-slate-300">Doğrulanmış malzeme toplamı, fire dahil (₺) · isteğe bağlı
+                      <NumericInput value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder="Boş: otomatik tahmin" aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
+                    </label>
+                    {invalidMaterialOverride && <p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>}
+                    <p className="text-xs text-slate-400">İşçilik: girilen ekip tutarı ile montaj tarifesinden yüksek olanı kullanılır; ikisi tekrar toplanmaz. Yol ayrıca eklenir.</p>
+                    {studioCostSummary.fromSavedEstimate ? <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-slate-400">Kayıtlı maliyet tahmini korunuyor.</span><button type="button" className="cf-ghost" onClick={() => setRefreshCostEstimate(true)}>Güncel tarifeyle hesapla</button></div> : <p className="text-xs text-slate-400">{editingQuoteId ? "Bu maliyet güncel girdilerden tahmin edilmektedir. Kaydettiğinizde teklif revizyonuna işlenir." : "Maliyet tahmini teklif kaydına işlenir; sonraki tarife değişiklikleri eski teklifi değiştirmez."}</p>}
+                  </section>
                   {(() => {
                     const { travel: yol, team: ekip, field: sahaToplam, material: malzeme, totalCost: toplamIcMaliyet, netSales: satisTutari, profit: netKar, vat: hesaplananKdv, customerTotal: musteriTutari } = studioCostSummary;
                     const referencePlan=referenceMaterialPlan(effectiveItems,{kerfMm:workshopSettings.sawKerfMm,cutAllowanceMm:workshopSettings.cutAllowanceMm,maxScrapLengthMm:workshopSettings.maxScrapLengthMm});
-                    const glassFeatures=new Set(effectiveItems.map(documentReferenceGlassFeature)); const glassRate=glassFeatures.size===1?glassPrices.find(p=>!p.isDeleted && p.glassColor==="Şeffaf+Füme" && p.glassFeature===[...glassFeatures][0])?.pricePerM2:undefined;
+                    const glassFeatures=new Set(effectiveItems.map(documentReferenceGlassFeature)); const glassRate=glassFeatures.size===1?matchSupplierPrice(glassPrices, "Şeffaf+Füme", [...glassFeatures][0])?.pricePerM2:undefined;
                     const referenceCost=referencePlan?materialPreviewCost(referencePlan,glassRate,firmSettings.aluminumKgPrice):null;
                     const precise=(value:number)=>value.toLocaleString("tr-TR",{minimumFractionDigits:2,maximumFractionDigits:2});
                     const tl = (value) => Number(value).toLocaleString("tr-TR", { maximumFractionDigits: 0 });
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
                       <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
                       <p className="text-[11px] text-slate-300">Saha gideri (Yol + Ekip): ₺{tl(yol)} + ₺{tl(ekip)} = ₺{tl(sahaToplam)}</p>
-                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: ₺{tl(malzeme)} (malzeme) + ₺{tl(sahaToplam)} (saha) = ₺{tl(toplamIcMaliyet)}</p>
+                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: ₺{tl(malzeme)} (malzeme{studioCostSummary.materialOverride === null ? " + fire" : ", doğrulanmış toplam"}) + ₺{tl(sahaToplam)} (saha) = ₺{tl(toplamIcMaliyet)}</p>
                       <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
                       <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
                       <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): ₺{tl(netKar)}</p>
@@ -4519,7 +4569,7 @@ export default function App() {
                       <IOSSwitch
                         checked={vatIncluded}
                         onChange={setVatIncluded}
-                        label={`KDV Dahil Hesapla (%${firmSettings.vatRate})`}
+                        label={`KDV Dahil Hesapla (%${quotes.find(q => q.id === editingQuoteId)?.vatRate ?? firmSettings.vatRate})`}
                       />
                     </div>
 
@@ -4749,7 +4799,7 @@ export default function App() {
                   glassOrders={glassOrders}
                   glassPrices={glassPrices}
                   glassPayments={glassPayments}
-                  vatRate={Number(firmSettings.vatRate || 20)}
+                  vatRate={Number(firmSettings.vatRate ?? 20)}
                   receivables={receivables.jobs.map((item) => ({ customerName: item.job.customerName, quoteCode: item.job.orderCode, remaining: item.remaining, date: item.job.date, deliveryDate: readQuoteDeliveryDate(quotes.find((quote) => String(quote.id) === String(item.job.id)) || {}) }))}
                   installments={financeExtras.installments}
                   formatMoney={formatMoney}
@@ -4793,7 +4843,7 @@ export default function App() {
                   contactName={firmSettings.ownerName || ""}
                   logoUrl={brandLogo}
                   customers={customers}
-                  quotes={quotes.map((quote) => ({ ...quote, salePrice: quoteTotal(quote) }))}
+                  quotes={quotes.map((quote) => { const totals = quoteTotalsOf(quote); return { ...quote, salePrice: totals.grandTotal, saleExVat: totals.grandTotal - totals.vatAmount }; })}
                   prices={glassPrices}
                   orders={glassOrders}
                   payments={glassPayments}
@@ -4851,7 +4901,7 @@ export default function App() {
                         </div>
                         <div className="ml-record-quick">{!approved && <button type="button" onClick={() => setConfirmDialog({title:"Müşteri teklifi onayladı mı?",message:`${q.orderCode} onaylanan işlere taşınacak; müşteri alacağı oluşacak. Üretim ölçüsü onayı ayrı bir adımdır.`,confirmLabel:"Evet, onayla",positive:true,onConfirm:()=>approvePendingQuote(q.id)})} className="cf-primary"><CheckCircle2 className="w-4 h-4" /> Onayla</button>}{approved && <span>{q.productionStage || "Üretimde"}</span>}<button type="button" className="cf-ghost" onClick={() => openCustomerQuotePdf(q)}>Teklif PDF</button></div>
                         <details className="ml-disclosure ml-record-detail"><summary>Proje detayları ve işlemler</summary>
-                        <QuoteMoney total={quoteTotal(q)} net={profit.net} marginPct={profit.marginPct} />
+                        <QuoteMoney total={quoteTotal(q)} net={profit.profit} marginPct={profit.marginPct} saved={profit.fromSavedEstimate} />
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2" aria-label="Proje belgeleri">
                           <button type="button" onClick={() => openCustomerQuotePdf(q)} className="forms-doc forms-doc-customer"><FileText className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Teklif Formu</strong><span className="block text-[11px] text-slate-400">Müşteri · PDF / paylaş</span></button>
                           <button type="button" disabled={!access.glass} onClick={() => openGlassOrderFromQuote(q)} className="forms-doc"><Layers className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Camcı Formu</strong><span className="block text-[11px] text-slate-400">{glass ? `${glass.orderCode} · ${glass.orderStatus === "received" ? "Teslim alındı" : glass.orderStatus === "ordered" ? "Sipariş verildi" : "Taslak"}` : approved ? "Camcı · Taslak oluştur" : "Onay sonrası açılır"}</span></button>
@@ -5012,7 +5062,7 @@ export default function App() {
 
             {memberTab === "accounting" && <Suspense fallback={<FinanceChunkFallback />}>{financeEnabled ? (
               <FinanceModule
-                entries={allFinanceEntries} extras={financeExtras} jobs={financeJobs} customers={financeCustomers} receivables={receivables} glassDebt={glassDebt}
+                entries={allFinanceEntries} extras={financeExtras} jobs={financeJobs} customers={financeCustomers} receivables={receivables} glassDebt={glassDebt} unknownGlassDebt={unknownGlassDebt}
                 accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
                 company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }}
                 vatEnabled={Boolean(firmSettings.financeVatEnabled)} defaultVatRate={Number(firmSettings.financeDefaultVatRate ?? 20)} today={todayDate} receipts={financeReceipts}
@@ -5554,7 +5604,8 @@ export default function App() {
           onClose={() => setStatementKey("")} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
       )}
       {moneyIntent && viewMode === "member" && financeEnabled && (
-        <MoneyDialog intent={moneyIntent} jobs={receivables.jobs} customers={financeCustomers} accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
+        <MoneyDialog intent={moneyIntent.entry?.installmentId ? {...moneyIntent,installment:financeExtras.installments.find(item=>item.id===moneyIntent.entry?.installmentId)} : moneyIntent}
+          installmentLimit={(() => { const id=moneyIntent.installment?.id || moneyIntent.entry?.installmentId; const plan=id ? financeExtras.installments.find(item=>item.id===id) : undefined; return plan ? installmentRemaining(plan,financeEntries,moneyIntent.entry?.id) : undefined; })()} jobs={receivables.jobs} customers={financeCustomers} accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
           vatEnabled={Boolean(firmSettings.financeVatEnabled)} defaultVatRate={Number(firmSettings.financeDefaultVatRate ?? 20)} today={todayDate} receipts={financeReceipts}
           onSave={saveFinanceRecord} onClose={() => setMoneyIntent(null)} showToast={showToast}
           parties={financeExtras.parties} chequeAccountId={financeChequeAccountId} lockedUntil={financeLockedUntil} receiptPrefix={String(firmSettings.financeReceiptPrefix || "MKB")}
@@ -5705,7 +5756,7 @@ export default function App() {
                         <span className="col-span-8 font-semibold text-slate-800">
                           {pdfOutputMode === "site"
                             ? (readQuoteDeliveryDate(pdfQuote) ? readQuoteDeliveryDate(pdfQuote).split("-").reverse().join(".") : "Belirtilmedi")
-                            : <>{pdfQuote.showValidity ? `${pdfQuote.validityDays} Gün` : "Standart"} • {pdfQuote.vatIncluded ? `%${firmSettings.vatRate} KDV Dahil` : "KDV Hariç"}</>}
+                            : <>{pdfQuote.showValidity ? `${pdfQuote.validityDays} Gün` : "Standart"} • {pdfQuote.vatIncluded ? `%${pdfQuote.vatRate ?? firmSettings.vatRate} KDV Dahil` : "KDV Hariç"}</>}
                         </span>
                       </div>
                     </div>

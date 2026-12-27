@@ -1,33 +1,74 @@
 import { calcQuoteTotals, type PricedItem } from "./pricing";
+import { estimateQuoteCost, type QuoteCostItem, type SeriesCost } from "./quote-profit";
+import type { WorkshopSettings } from "./workshop-settings";
 
-export type StudioProfitItem = PricedItem & { seriesId?: string };
-export type StudioSeriesCost = { id: string; baseCostPerM2: number };
-export type StudioCosts = { glassPricePerM2: number; travelCost: number; teamSize: number; workDays: number; dailyAllowance: number };
+export type StudioProfitItem = PricedItem & QuoteCostItem & { panels?: number | string; glassReferenceId?: string; aluminumColor?: string; openingDirection?: string; angleDeg?: number | string };
+export type StudioCosts = {
+  glassPricePerM2: number; aluminumKgPrice: number; workshop: WorkshopSettings;
+  travelCost: number; teamSize: number; workDays: number; dailyAllowance: number;
+  /** User's independently confirmed total material cost, including waste, excluding VAT. */
+  materialOverride?: number | null;
+};
 export type ProfitTotals = ReturnType<typeof calcQuoteTotals>;
+export type QuoteCostEstimate = {
+  version: 1; signature: string; materialBase: number; scrap: number; material: number;
+  travel: number; enteredTeam: number; tariffLabor: number; team: number; field: number;
+  totalCost: number; materialOverride: number | null;
+};
 
-/** VAT collected from the customer is not sales profit. Discounts reduce the
- * net sales revenue even when the quote is printed VAT-exclusive. */
+/** VAT collected from the customer is not sales profit. Discounts reduce net revenue. */
 export function quoteNetSales(totals: ProfitTotals): number {
   return totals.grandTotal - totals.vatAmount;
 }
 
 const itemArea = (item: PricedItem) => Number(item.widthCm || 0) * Number(item.heightCm || 0) * Number(item.quantity || 1) / 10000;
 
-/** Preserve the studio's existing general cost estimate. Field and reference
- * material estimates are separate; this does not rewrite accounting records. */
-export function studioProfit(items: StudioProfitItem[], series: StudioSeriesCost[], costs: StudioCosts, totals: ProfitTotals) {
-  const glassAdjustment = Number(costs.glassPricePerM2 ?? 850) - 850;
-  const material = items.reduce((sum, item) => {
-    const selected = series.find(candidate => candidate.id === item.seriesId) || series[0];
-    return sum + (Number(selected?.baseCostPerM2 || 0) + glassAdjustment) * itemArea(item);
-  }, 0);
-  const travel = Number(costs.travelCost) || 0;
-  const team = Number(costs.teamSize) * Number(costs.workDays) * Number(costs.dailyAllowance || 0);
+// Selling price, discount and quote identifiers don't drive cost. A change in geometry,
+// options or site inputs requires a fresh estimate; later tariff edits alone do not
+// silently rewrite a previously saved quote's estimated margin.
+export function costSignature(items: StudioProfitItem[], costs: Pick<StudioCosts, "travelCost" | "teamSize" | "workDays" | "materialOverride">) {
+  return JSON.stringify([
+    items.map(i => [String(i.seriesId || ""), Number(i.widthCm), Number(i.heightCm), Number(i.quantity ?? 1), String(i.glassType || ""), String(i.glassColor || ""), Boolean(i.motorized), Number(i.panels || 0), String(i.glassReferenceId || ""), String(i.aluminumColor || ""), String(i.openingDirection || ""), Number(i.angleDeg || 0)]),
+    Number(costs.travelCost), Number(costs.teamSize), Number(costs.workDays), costs.materialOverride == null ? null : Number(costs.materialOverride)
+  ]);
+}
+
+export function readCostEstimate(value: unknown, signature?: string): QuoteCostEstimate | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as QuoteCostEstimate;
+  if (v.version !== 1 || typeof v.signature !== "string" || (signature !== undefined && v.signature !== signature)) return null;
+  if (![v.materialBase, v.scrap, v.material, v.travel, v.enteredTeam, v.tariffLabor, v.team, v.field, v.totalCost].every(n => typeof n === "number" && Number.isFinite(n) && n >= 0)) return null;
+  if (v.materialOverride !== null && !(typeof v.materialOverride === "number" && Number.isFinite(v.materialOverride) && v.materialOverride > 0)) return null;
+  if (Math.abs(v.material - (v.materialBase + v.scrap)) > 0.01 || Math.abs(v.team - Math.max(v.enteredTeam, v.tariffLabor)) > 0.01 ||
+      Math.abs(v.field - (v.travel + v.team)) > 0.01 || Math.abs(v.totalCost - (v.material + v.field)) > 0.01) return null;
+  if (v.materialOverride !== null && Math.abs(v.material - v.materialOverride) > 0.01) return null;
+  return v;
+}
+
+// The same detailed, explicitly estimated material model powers Studio and Forms.
+// Installation tariff and entered team cost both represent installation labour:
+// use the larger, not their sum. A user-confirmed material total replaces (does
+// not add to) the model's material and scrap estimate.
+export function buildCostEstimate(items: StudioProfitItem[], series: SeriesCost[], costs: StudioCosts): QuoteCostEstimate {
+  const detail = estimateQuoteCost(items, series, costs);
+  const override = costs.materialOverride != null && Number.isFinite(costs.materialOverride) && costs.materialOverride > 0 ? costs.materialOverride : null;
+  const materialBase = override ?? detail.material;
+  const scrap = override === null ? Math.max(0, detail.scrap) : 0;
+  const material = materialBase + scrap;
+  const travel = Math.max(0, Number(costs.travelCost) || 0);
+  const enteredTeam = Math.max(0, Number(costs.teamSize) * Number(costs.workDays) * Number(costs.dailyAllowance || 0));
+  const tariffLabor = detail.labor;
+  const team = Math.max(enteredTeam, tariffLabor);
   const field = travel + team;
-  const totalCost = material + field;
+  return { version: 1, signature: costSignature(items, costs), materialBase, scrap, material, travel, enteredTeam, tariffLabor, team, field, totalCost: material + field, materialOverride: override };
+}
+
+export function studioProfit(items: StudioProfitItem[], series: SeriesCost[], costs: StudioCosts, totals: ProfitTotals, existingEstimate?: unknown) {
+  const saved = readCostEstimate(existingEstimate, costSignature(items, costs));
+  const estimate = saved ?? buildCostEstimate(items, series, costs);
   const netSales = quoteNetSales(totals);
-  const profit = netSales - totalCost;
-  return { material, travel, team, field, totalCost, netSales, profit, marginPct: netSales > 0 ? profit / netSales * 100 : 0, vat: totals.vatAmount, customerTotal: totals.grandTotal };
+  const profit = netSales - estimate.totalCost;
+  return { ...estimate, estimate, fromSavedEstimate: Boolean(saved), netSales, profit, marginPct: netSales > 0 ? profit / netSales * 100 : 0, vat: totals.vatAmount, customerTotal: totals.grandTotal };
 }
 
 /**

@@ -17,6 +17,8 @@ export type GlassSupplierPrice = {
   glassColor: string;
   glassFeature: string;
   pricePerM2: number;
+  /** Local seed lineage; not written to cloud columns. */
+  starterSpecKey?: string;
   isDeleted?: boolean;
   updatedAt?: string;
 };
@@ -166,24 +168,70 @@ export function specKeyOf(color: string, feature: string) {
   return `${fold(color)}|${fold(feature)}`;
 }
 
+/** Exact-copy identity: all business fields must match; IDs and timestamps are not content. */
+export function supplierPriceFingerprint(row: GlassSupplierPrice): string {
+  return JSON.stringify([row.specKey, row.label, row.glassColor, row.glassFeature, row.pricePerM2]);
+}
+
+/** Collapse only exact live copies for display. Keep source rows/IDs in storage and sync. */
+export function distinctSupplierPrices(prices: GlassSupplierPrice[]): GlassSupplierPrice[] {
+  const result = new Map<string, GlassSupplierPrice>();
+  for (const row of prices || []) {
+    if (!row || row.isDeleted) continue;
+    const key = supplierPriceFingerprint(row);
+    const existing = result.get(key);
+    if (!existing || row.id.localeCompare(existing.id) < 0) result.set(key, row);
+  }
+  return [...result.values()];
+}
+
+/**
+ * A user editing/deleting one displayed exact-copy group intends to change that group,
+ * not unrelated prices with the same color/feature. Preserve each legacy record's ID;
+ * no automatic deletion or conflation of different prices occurs.
+ */
+export function updateSupplierPriceGroup(prices: GlassSupplierPrice[], next: GlassSupplierPrice): GlassSupplierPrice[] {
+  const original = prices.find(row => row.id === next.id);
+  if (!original) {
+    // Don't add another row when a new price is exactly identical to an existing live record.
+    if (!next.isDeleted && prices.some(row => !row.isDeleted && supplierPriceFingerprint(row) === supplierPriceFingerprint(next))) return prices;
+    return [...prices, next];
+  }
+  const fingerprint = supplierPriceFingerprint(original);
+  return prices.map(row => row.id === original.id || (!original.isDeleted && !row.isDeleted && supplierPriceFingerprint(row) === fingerprint)
+    ? { ...next, id: row.id, starterSpecKey: row.starterSpecKey }
+    : row);
+}
+
+/** An automatic price must match both color and feature, at exactly one numeric rate. */
 export function matchSupplierPrice(prices: GlassSupplierPrice[], color: string, feature: string): GlassSupplierPrice | null {
-  const live = (prices || []).filter((row) => row && !row.isDeleted);
   const key = specKeyOf(color, feature);
-  const exact = live.find((row) => specKeyOf(row.glassColor, row.glassFeature) === key);
-  if (exact) return exact;
-  const byLabel = live.find((row) => fold(row.label) === fold(`${color} ${feature}`));
-  if (byLabel) return byLabel;
-  const colorOnly = live.find((row) => fold(row.glassColor) === fold(color) && fold(row.glassFeature).includes(fold(feature).slice(0, 4)));
-  return colorOnly || live[0] || null;
+  const exact = distinctSupplierPrices(prices).filter(row => specKeyOf(row.glassColor, row.glassFeature) === key);
+  if (!exact.length || exact.some(row => !Number.isFinite(row.pricePerM2) || row.pricePerM2 <= 0 || row.pricePerM2 !== exact[0].pricePerM2)) return null;
+  return exact[0];
+}
+
+export type SupplierPriceProblem = "missing" | "conflict" | "mixed" | null;
+
+export function supplierPriceProblem(order: Pick<GlassOrder, "unitPriceOverride" | "lines">, prices: GlassSupplierPrice[]): SupplierPriceProblem {
+  if (order.unitPriceOverride != null) return Number.isFinite(Number(order.unitPriceOverride)) && Number(order.unitPriceOverride) > 0 ? null : "missing";
+  const lines = (order.lines || []).filter(line => Number(line.widthMm) > 0 && Number(line.heightMm) > 0 && Number(line.quantity) > 0);
+  const specs = new Set(lines.map(line => specKeyOf(line.glassColor, line.glassFeature)));
+  if (specs.size > 1) return "mixed";
+  if (!lines.length) return "missing";
+  const matched = distinctSupplierPrices(prices).filter(row => specKeyOf(row.glassColor, row.glassFeature) === specKeyOf(lines[0].glassColor, lines[0].glassFeature));
+  if (!matched.length || !matched.some(row => row.pricePerM2 > 0)) return "missing";
+  if (!matchSupplierPrice(prices, lines[0].glassColor, lines[0].glassFeature)) return "conflict";
+  return null;
 }
 
 export function resolveUnitPrice(order: Pick<GlassOrder, "unitPriceOverride" | "lines">, prices: GlassSupplierPrice[]): number {
   if (order.unitPriceOverride != null && Number.isFinite(Number(order.unitPriceOverride)) && Number(order.unitPriceOverride) >= 0) {
     return Number(order.unitPriceOverride);
   }
-  const first = (order.lines || []).find((line) => lineM2(line) > 0) || (order.lines || [])[0];
-  if (!first) return 0;
-  return matchSupplierPrice(prices, first.glassColor, first.glassFeature)?.pricePerM2 || 0;
+  if (supplierPriceProblem(order, prices)) return 0;
+  const first = (order.lines || []).find(line => Number(line.widthMm) > 0 && Number(line.heightMm) > 0 && Number(line.quantity) > 0);
+  return first ? matchSupplierPrice(prices, first.glassColor, first.glassFeature)?.pricePerM2 || 0 : 0;
 }
 
 export function calcGlassOrderCost(order: Pick<GlassOrder, "lines" | "unitPriceOverride" | "vatEnabled" | "vatRate">, prices: GlassSupplierPrice[]) {
@@ -215,15 +263,30 @@ export function orderBalance(order: GlassOrder, prices: GlassSupplierPrice[], pa
 }
 
 export function supplierPayableTotal(orders: GlassOrder[], prices: GlassSupplierPrice[], payments: GlassOrderPayment[]) {
-  return round2((orders || []).filter((order) => order && !order.isDeleted && order.orderStatus !== "draft").reduce((sum, order) => sum + orderBalance(order, prices, payments).remaining, 0));
+  return round2((orders || []).filter((order) => order && !order.isDeleted && order.orderStatus !== "draft" && hasRecordedGlassCost(order, prices)).reduce((sum, order) => sum + orderBalance(order, prices, payments).remaining, 0));
 }
 
-export function jobGlassProfit(order: GlassOrder, prices: GlassSupplierPrice[]) {
+/** Only an explicitly frozen positive unit price and valid positive measure
+ * total are proof of a recorded issued supplier cost. A current-list fallback
+ * on an old order is not historical cost evidence. */
+export function hasRecordedGlassCost(order: GlassOrder, prices: GlassSupplierPrice[]) {
   const cost = calcGlassOrderCost(order, prices);
-  const sale = Math.max(0, Number(order.salePrice) || 0);
-  const net = round2(sale - cost.payable);
-  const marginPct = sale > 0 ? round2((net / sale) * 100) : 0;
-  return { sale, cost: cost.payable, net, marginPct, totalM2: cost.totalM2 };
+  return order.unitPriceOverride != null && Number.isFinite(Number(order.unitPriceOverride)) && Number(order.unitPriceOverride) > 0 && cost.totalM2 > 0 && cost.subtotal > 0;
+}
+
+/** Glass-only difference, never a complete job profit. For a linked quote
+ * compare its historical VAT-exclusive sale against the supplier subtotal.
+ * Independent manual sale amounts have no VAT metadata: show the raw amount
+ * less payable glass (VAT inclusive) without asserting a tax-exclusive basis. */
+export function jobGlassProfit(order: GlassOrder, prices: GlassSupplierPrice[], linkedSaleExVat?: number) {
+  const cost = calcGlassOrderCost(order, prices);
+  const vatBasisKnown = linkedSaleExVat != null && Number.isFinite(linkedSaleExVat);
+  const sale = Math.max(0, vatBasisKnown ? Number(linkedSaleExVat) : Number(order.salePrice) || 0);
+  const costKnown = order.orderStatus === "draft" ? cost.unitPrice > 0 && cost.subtotal > 0 : hasRecordedGlassCost(order, prices);
+  const glassCost = vatBasisKnown ? cost.subtotal : cost.payable;
+  const margin = round2(sale - glassCost);
+  const marginPct = sale > 0 ? round2((margin / sale) * 100) : null;
+  return { sale, cost: glassCost, margin, marginPct, vatBasisKnown, costKnown, totalM2: cost.totalM2 };
 }
 
 export type ParsedMeasure = { widthMm: number; heightMm: number; quantity: number };
@@ -413,12 +476,42 @@ export function buildGlassOrderFromQuote(
   return applyQuoteToGlassOrder(draft, quote, workshop, { fillLines: true, prices: extras.prices, salePrice: extras.salePrice ?? quote.salePrice });
 }
 
-export function starterSupplierPrices(now = new Date().toISOString()): GlassSupplierPrice[] {
+// A fixed timestamp marks an untouched *local* example list. It must never overwrite
+// established cloud records from another device just because the user opened the app.
+export const STARTER_SUPPLIER_PRICE_TIME = "1970-01-01T00:00:00.000Z";
+
+function starterPriceId(tenantScope: string, specKey: string): string {
+  // FNV-1a 128-bit, version-8 UUID layout. Stable namespace per tenant username
+  // (the same scope used by local storage); never share unscoped IDs across firms.
+  const bytes = new TextEncoder().encode(JSON.stringify(["cametrik:starter-glass-price:v1", tenantScope.trim().toLowerCase(), specKey]));
+  let hash = 0x6c62272e07bb014262b821756295c58dn;
+  const prime = 0x0000000001000000000000000000013bn;
+  const mask = (1n << 128n) - 1n;
+  for (const byte of bytes) hash = ((hash ^ BigInt(byte)) * prime) & mask;
+  let hex = hash.toString(16).padStart(32, "0");
+  hex = hex.slice(0, 12) + "8" + hex.slice(13, 16) + ((parseInt(hex[16], 16) & 3) | 8).toString(16) + hex.slice(17);
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
+export function starterSupplierPrices(now = STARTER_SUPPLIER_PRICE_TIME, tenantScope = "local"): GlassSupplierPrice[] {
   return DEFAULT_GLASS_SUPPLIER_PRICES.map((row) => ({
     ...row,
-    id: crypto.randomUUID(),
+    id: starterPriceId(tenantScope, row.specKey),
+    starterSpecKey: row.specKey,
     updatedAt: now,
   }));
+}
+
+export function isUntouchedStarterSupplierPrice(row: GlassSupplierPrice): boolean {
+  return !row.isDeleted && Date.parse(row.updatedAt || "") === 0 &&
+    DEFAULT_GLASS_SUPPLIER_PRICES.some(seed => supplierPriceFingerprint({ ...seed, id: "" }) === supplierPriceFingerprint(row));
+}
+
+/** Draft local seed IDs become cloud-tenant scoped before merge/upsert. */
+export function scopeStarterSupplierPrice(row: GlassSupplierPrice, tenantId: string): GlassSupplierPrice {
+  return row.starterSpecKey && DEFAULT_GLASS_SUPPLIER_PRICES.some(seed => seed.specKey === row.starterSpecKey)
+    ? { ...row, id: starterPriceId(tenantId, row.starterSpecKey) }
+    : row;
 }
 
 export function nextGlassOrderCode(existing: Array<{ orderCode?: string }>, floor = 1): string {
@@ -539,6 +632,7 @@ export function normalizeSupplierPrice(value: unknown): GlassSupplierPrice {
     glassColor: String(src.glassColor || "Şeffaf"),
     glassFeature: String(src.glassFeature || "8mm Temperli"),
     pricePerM2: Math.max(0, Number(src.pricePerM2) || 0),
+    ...(typeof src.starterSpecKey === "string" && DEFAULT_GLASS_SUPPLIER_PRICES.some(seed => seed.specKey === src.starterSpecKey) ? { starterSpecKey: src.starterSpecKey } : {}),
     isDeleted: Boolean(src.isDeleted),
     updatedAt: String(src.updatedAt || new Date().toISOString()),
   };

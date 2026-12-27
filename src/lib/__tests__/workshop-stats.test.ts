@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeWorkshopStats, inPeriod, systemTypeOf } from "../workshop-stats";
+import { computeWorkshopStats, inPeriod, systemTypeOf, quoteSaleTotal, quoteNetSales } from "../workshop-stats";
 import type { GlassOrder, GlassOrderPayment, GlassSupplierPrice } from "../glass-order";
 
 const now = new Date(2026, 11, 25, 12);
@@ -72,13 +72,13 @@ describe("workshop stats", () => {
     expect(inPeriod("02.10.2026", "quarter", now)).toBe(true);
   });
 
-  it("computes revenue, collections, glass cost and estimated net profit for this month", () => {
+  it("computes sales, collections, glass cost and recorded-cost difference for this month", () => {
     const stats = computeWorkshopStats({ quotes, entries, glassOrders: orders, glassPrices: prices, glassPayments: payments, period: "month", now });
     expect(stats.revenue).toBe(20000);
     expect(stats.collected).toBe(8000);
     expect(stats.glassCost).toBe(4000);
     expect(stats.expenses).toBe(1500);
-    expect(stats.netProfit).toBe(14500);
+    expect(stats.recordedMargin).toBe(14500);
     expect(stats.given).toBe(2);
     expect(stats.approvedCount).toBe(1);
     expect(stats.pendingCount).toBe(1);
@@ -89,6 +89,47 @@ describe("workshop stats", () => {
     expect(stats.glassDebt).toBe(3000);
     expect(stats.topCustomers[0]).toMatchObject({ name: "Demo Müşteri", revenue: 20000 });
     expect(stats.systems.some((row) => row.name === "Katlanır")).toBe(true);
+  });
+
+  it("uses historical VAT, splits gross receivable and net sales, and avoids selling VAT as revenue", () => {
+    const quote = {...quotes[0], discountPercent: 10, vatIncluded: true, vatRate: 8};
+    expect(quoteSaleTotal(quote, 20)).toBe(19440);
+    expect(quoteNetSales(quote, 20)).toBe(18000);
+    const result = computeWorkshopStats({quotes: [quote], entries: [{id:"paid",kind:"income",amount:19440,date:"2026-12-12"}], glassOrders: [], glassPrices: [], glassPayments: [], period:"month", now, vatRate:20});
+    expect(result).toMatchObject({revenue:18000,grossRevenue:19440,collected:19440,recordedMargin:18000});
+    expect(result.monthly.at(-1)).toMatchObject({revenue:18000,collected:19440});
+    expect(result.topCustomers[0].revenue).toBe(18000);
+    expect(quoteSaleTotal({...quote,vatRate:0},20)).toBe(18000);
+  });
+
+  it("uses VAT-exclusive accrued glass and known-VAT expense amounts, not settlement twice", () => {
+    const issuedOrder = {...orders[0], vatEnabled: true};
+    const payment = {...payments[0], amount: 2000, note:"marhlab:cash-account:v1:cash"};
+    const data = computeWorkshopStats({quotes:[{...quotes[0],vatIncluded:true,vatRate:20}], entries:[
+      {id:payment.id,kind:"expense",amount:2000,date:"2026-12-15"},
+      {id:"known",kind:"expense",amount:1200,vatRate:20,date:"2026-12-15"},
+      {id:"unknown",kind:"expense",amount:500,date:"2026-12-15"},
+      {id:"refund",kind:"refund",amount:100,date:"2026-12-15"},
+    ], glassOrders:[issuedOrder], glassPrices:prices, glassPayments:[payment], period:"month", now});
+    expect(data).toMatchObject({revenue:20000,grossRevenue:24000,glassCost:4000,glassPayable:4800,glassPaid:2000,glassDebt:2800,expenses:1500,recordedMargin:14500});
+    const next = computeWorkshopStats({quotes:[],entries:[{id:payment.id,kind:"expense",amount:2000,date:"2027-01-05"}],glassOrders:[issuedOrder],glassPrices:prices,glassPayments:[payment],period:"month",now:new Date(2027,0,10)});
+    expect(next).toMatchObject({glassCost:0,expenses:0,recordedMargin:0});
+  });
+
+  it("shows remaining overdue installments after partial payment and refund, not original face value", () => {
+    const installment = {id:"inst-1",customerName:"Test",quoteCode:"PRJ-1",direction:"in" as const,amount:1000,dueDate:"2026-12-20",status:"open" as const};
+    const stats = computeWorkshopStats({quotes:[],entries:[
+      {id:"partial",kind:"income",amount:400,date:"2026-12-15",installmentId:"inst-1"},
+      {id:"refund",kind:"refund",amount:100,date:"2026-12-17",installmentId:"inst-1"},
+    ],glassOrders:[],glassPrices:[],glassPayments:[],installments:[installment],period:"month",now});
+    expect(stats.overdue[0]).toMatchObject({id:"inst-1",amount:700});
+    expect(stats.hasRecordedCosts).toBe(false);
+  });
+
+  it("counts unverified issued glass costs as incomplete, even if today's price list could estimate", () => {
+    const unknown = {...orders[0],unitPriceOverride:null};
+    const stats = computeWorkshopStats({quotes,entries:[],glassOrders:[unknown],glassPrices:prices,glassPayments:[],period:"month",now});
+    expect(stats).toMatchObject({missingGlassCostCount:1,glassCost:0,hasRecordedCosts:false});
   });
 
   it("classifies system types from project titles", () => {

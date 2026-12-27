@@ -20,7 +20,7 @@ export function preserveQuoteState(existing: QuoteRecord | undefined, fields: Qu
   };
 }
 const REVISION_LIMIT = 12;
-const REVISION_FIELDS = ["orderCode","projectTitle","customerName","customerPhone","customerAddress","vatIncluded","vatRate","showValidity","validityDays","discountPercent","terms","items","siteCity","travelCost","teamSize","workDays"] as const;
+const REVISION_FIELDS = ["orderCode","projectTitle","customerName","customerPhone","customerAddress","vatIncluded","vatRate","showValidity","validityDays","discountPercent","terms","items","siteCity","travelCost","teamSize","workDays","costEstimate"] as const;
 export function quoteContent(q: QuoteRecord) {
   return Object.fromEntries(REVISION_FIELDS.map(k => [k, q[k]]));
 }
@@ -40,7 +40,7 @@ export function packWorkflowMeta(items: unknown[], q: QuoteRecord) {
       revision: Number(q.revision) || 1,
       revisions: Array.isArray(q.revisions) ? q.revisions.slice(0, REVISION_LIMIT) : [],
       customerName: q.customerName, customerPhone: q.customerPhone, customerAddress: q.customerAddress,
-      vatRate: q.vatRate, showValidity: q.showValidity, date: q.date,
+      vatRate: q.vatRate, showValidity: q.showValidity, date: q.date, costEstimate: q.costEstimate,
     };
   }
   return copy;
@@ -50,7 +50,7 @@ export function unpackWorkflowMeta<T extends QuoteRecord>(quote: T): T {
   const meta = items[0]?.[META];
   if (!meta || typeof meta !== "object") return quote;
   const clean = items.map((i: QuoteItem) => { const copy = { ...i }; delete copy[META]; return copy; });
-  return { ...quote, ...Object.fromEntries(["revision","revisions","customerName","customerPhone","customerAddress","vatRate","showValidity","date"].filter(k => meta[k] !== undefined).map(k => [k, meta[k]])), items: clean } as T;
+  return { ...quote, ...Object.fromEntries(["revision","revisions","customerName","customerPhone","customerAddress","vatRate","showValidity","date","costEstimate"].filter(k => meta[k] !== undefined).map(k => [k, meta[k]])), items: clean } as T;
 }
 export function quoteExpiry(q: QuoteRecord) {
   const iso = toIsoDate(q.date);
