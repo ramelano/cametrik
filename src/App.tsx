@@ -15,6 +15,7 @@ import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan } from "./lib/giosafe-materials";
 import { ReferenceMaterialPanel } from "./components/ReferenceMaterialPanel";
+import { GioSafeCostCalculator } from "./components/GioSafeCostCalculator";
 import { matchingDocumentReference, selectedDocumentReference, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
@@ -2796,7 +2797,7 @@ export default function App() {
       }));
       if (editingItemId && prices.has(editingItemId)) setCustomUnitPrice(prices.get(editingItemId));
     }
-    showToast("Hedef kâr teklif fiyatına uygulandı. İskonto hesaba katıldı; KDV kâra dahil edilmedi.");
+    showToast("Hedef kâr uygulandı.");
   };
 
   const matchingCustomers = useMemo(() => {
@@ -4630,14 +4631,14 @@ export default function App() {
                       <details className="ml-disclosure"><summary>ⓘ Hedef kâr nasıl hesaplanır?</summary><p>Hedef oran maliyet üzerinden hesaplanır; iskonto sonrası ve KDV hariç hedefe uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p></details>
                     </>}
                     <div className="ml-studio-material-entry">
-                      <label className="block text-xs">Malzeme maliyeti (₺) <span className="ml-cost-source">{studioCostSummary.materialOverride!==null&&!invalidMaterialOverride?"Elle girilen":"Tahmini tarife"}</span>
+                      <label className="block text-xs">Malzeme maliyeti (₺) <span className="ml-cost-source">{studioCostSummary.materialOverride!==null&&!invalidMaterialOverride?"Girilen / aktarılan":"Eski tahmini tarife"}</span>
                         <NumericInput id="studio-material-total" aria-label="Doğrulanmış malzeme toplamı, fire dahil (₺)" value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder={studioCostSummary.costValid?formatMoney(studioCostSummary.material):"Gerçek malzeme toplamı"} aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
                       </label>
                       <small>KDV hariç, fire dahil · gerçek toplamı biliyorsanız girin.</small>
-                      {!siteMode&&referenceMaterialPlan(effectiveItems,{kerfMm:workshopSettings.sawKerfMm,trimTotalMm:workshopSettings.profileTrimTotalMm??20,maxScrapLengthMm:workshopSettings.maxScrapLengthMm})&&<button type="button" className="cf-ghost" onClick={()=>{const details=document.getElementById("studio-cost-details") as HTMLDetailsElement|null;if(details){details.open=true;requestAnimationFrame(()=>{const panel=details.querySelector<HTMLElement>('[aria-label="Referanslı malzeme ve kesim planı"]');panel?.scrollIntoView({block:"start",behavior:"auto"});});}}}>Profil ve cam maliyetini hesapla</button>}
                       {materialCostOverride!==null&&<button type="button" className="cf-ghost" onClick={()=>{setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Tahmini maliyete dön</button>}
                       {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
                     </div>
+                    {studioStep===5&&<GioSafeCostCalculator items={effectiveItems} workshop={workshopSettings} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
                     <div className="ml-studio-price-metrics" aria-label="Teklif kâr tahmini">
                       <div><small>Satış (KDV hariç)</small><strong>{formatMoney(studioCostSummary.netSales)}</strong></div>
                       <div><small>Toplam maliyet (tahmini)</small><strong>{studioCostSummary.costValid?formatMoney(studioCostSummary.totalCost):"Hesaplanamadı"}</strong></div>
@@ -4664,7 +4665,7 @@ export default function App() {
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
                       <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
                       <p className="text-[11px] text-slate-300">İşçilik ve yol toplamı: {studioCostSummary.costValid ? `₺${tl(yol)} + ₺${tl(ekip)} = ₺${tl(sahaToplam)}` : "Hesaplanamadı"}</p>
-                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: {studioCostSummary.costValid ? `₺${tl(malzeme)} (malzeme${studioCostSummary.materialOverride === null ? " + fire" : ", doğrulanmış toplam"}) + ₺${tl(sahaToplam)} (işçilik/yol) = ₺${tl(toplamIcMaliyet)}` : "Geçerli maliyet gerekli"}</p>
+                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: {studioCostSummary.costValid ? `₺${tl(malzeme)} (malzeme${studioCostSummary.materialOverride === null ? " + fire" : ", girilen/aktarılan toplam"}) + ₺${tl(sahaToplam)} (işçilik/yol) = ₺${tl(toplamIcMaliyet)}` : "Geçerli maliyet gerekli"}</p>
                       <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
                       <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
                       <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): {studioCostSummary.costValid ? "₺"+tl(netKar) : "Hesaplanamadı"}</p>

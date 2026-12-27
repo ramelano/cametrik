@@ -200,7 +200,7 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   }
   await panel.getByText("İç maliyet analizi · isteğe bağlı",{exact:true}).click();
   await expect(panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"})).toBeDisabled();
-  for(const [label,value] of [["Cam / m²", "1000"],["Alüminyum / kg","300"],["Aksesuar + motor toplamı","100"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
+  for(const [label,value] of [["Cam / m²", "1625"],["Alüminyum / kg","366.74"],["Aksesuar + motor toplamı","6733.90"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
   await expect(panel.getByLabel("Maliyet analizi sonucu")).toContainText("Kâr oranı");
   await panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"}).click();
   await expect(panel.getByLabel("Hazır referans PDF")).toContainText("İç maliyet analizi PDF hazır");
@@ -208,6 +208,8 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF","%PDF"]);
   const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"PDF İndir",exact:true}).click()]);
   const pdf=await fs.readFile((await cost.path())!);expect(pdf.subarray(0,4).toString()).toBe("%PDF");
+  await panel.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
+  await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).toHaveValue(/36[.]?339[.,]27/);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]"))).toEqual([]);
   // These preview documents cannot create a real stock, quote or accounting record.
 });
@@ -474,13 +476,13 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
 test("Cam PDF customer and project selection fills estimates and downloads once without debt or share",async({page})=>{
   await page.setViewportSize({width:390,height:844});
   await mockNativeFileShare(page);
-  const source={...qaQuote,id:"glass-pdf-q",orderCode:"GLASS-PDF-QA",customerName:"SENTETIK CAM",projectTitle:"QA Balkon"};
+  const source={...qaQuote,id:"glass-pdf-q",orderCode:"GLASS-PDF-QA",customerName:"SENTETIK CAM",projectTitle:"QA Balkon",items:qaQuote.items.map(item=>({...item,angleDeg:0}))};
   await seed(page,{"marhlab.tenant.qa.quotes":[source],"marhlab.tenant.qa.customers":[{id:"glass-pdf-c",name:"SENTETIK CAM"}]});
   await page.goto("/#/member/glass");
   await page.getByRole("button",{name:"Yeni cam siparişi"}).click();
   const editor=page.locator("#glass-order-editor");
-  await editor.getByLabel("Müşteri",{exact:true}).selectOption("glass-pdf-c");
-  await editor.getByLabel("Proje / teklif",{exact:true}).selectOption(source.id);
+  await editor.getByRole("combobox",{name:"Müşteri",exact:true}).selectOption("glass-pdf-c");
+  await editor.getByRole("combobox",{name:"Proje / teklif",exact:true}).selectOption(source.id);
   expect(Number(await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).first().inputValue())).toBeGreaterThan(0);
   await expect(editor.locator("#glass-exact-measures")).not.toHaveAttribute("open","");
   await expect(editor.getByRole("button",{name:/WhatsApp/})).toHaveCount(0);
@@ -527,6 +529,16 @@ test("tablet guided quote wizard shows one stage at a time and preserves the sel
   await expect(page.getByRole("button",{name:"PDF oluştur",exact:true})).toBeVisible();
   await page.getByRole("button",{name:/Perakende %/}).click();
   await expect(page.getByLabel("m² satış fiyatı (₺)",{exact:true})).not.toHaveValue("0");
+  const calculator=page.getByLabel("Gio-Safe tahmini tüketim maliyeti",{exact:true});
+  await calculator.getByText("Gio-Safe malzeme maliyetini hesapla · tahmin",{exact:true}).click();
+  await calculator.getByRole("button",{name:"Belgedeki fiyatları doldur",exact:true}).click();
+  await expect(calculator.getByLabel("Motor ve aksesuar · tüm proje (₺, KDV hariç)",{exact:true})).toHaveValue("");
+  await expect(calculator.getByRole("button",{name:"Malzeme maliyetine aktar"})).toBeDisabled();
+  await calculator.getByLabel("Motor ve aksesuar · tüm proje (₺, KDV hariç)",{exact:true}).fill("6733,90");
+  await expect(calculator.getByLabel("Tahmini net malzeme sonucu")).toContainText("36.339,27");
+  await calculator.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
+  await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).toHaveValue(/36[.]?339[.,]27/);
+  await calculator.getByText("Gio-Safe malzeme maliyetini hesapla · tahmin",{exact:true}).click();
   await page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)").fill("36000");
   await page.getByRole("button",{name:"Kâr oranı (%)",exact:true}).click();
   await page.getByLabel("Hedef kâr oranı (%)",{exact:true}).fill("55");

@@ -22,6 +22,13 @@ const stockWeight: Record<string, readonly [bars:number, kg:number]> = {
   "153-17-03-01":[5,13.59],"153-17-03-03":[2,13.43],"153-17-03-04":[2,8.14],"153-17-03-05":[2,25.03],"153-17-03-06":[2,32.01],"153-17-03-07":[3,27.63],"153-17-03-08":[3,21.57],"153-17-03-09":[3,8.87],
 };
 
+/** Approximate profile density from the supplied stock-weight example, not
+ * a manufacturer-certified catalogue mass. Used by cost-only previews too. */
+export function referenceProfileStockSpec(code:string) {
+  const stockMm=documentStockMm(code), spec=stockWeight[code];
+  return stockMm&&spec?{stockMm,kgPerMm:spec[1]/(spec[0]*stockMm)}:null;
+}
+
 /** Reference-only physical material preview; never modifies an order, cost ledger or stock. */
 export function referenceMaterialPlan(items:ReferenceItem[], options:CutOptions={}) {
   if (!items.length || items.some(item=>!selectedDocumentReference(item) || !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity)<1 || Number(item.quantity)>1000)) return null;
@@ -39,10 +46,9 @@ export function referenceMaterialPlan(items:ReferenceItem[], options:CutOptions=
       glassQty+=row.quantity;
     }
     for (const [code,name,mm,perSystem] of documentReferenceProfiles(item)) {
-      const stockMm=documentStockMm(code);
-      const spec=stockWeight[code];
-      if(!stockMm || !spec) return null;
-      if(!grouped.has(code))grouped.set(code,{code,name:sharedProfileNames[code]||name,stockMm,kgPerMm:spec[1]/(spec[0]*stockMm),pieces:[]});
+      const spec=referenceProfileStockSpec(code);
+      if(!spec) return null;
+      if(!grouped.has(code))grouped.set(code,{code,name:sharedProfileNames[code]||name,...spec,pieces:[]});
       const group=grouped.get(code)!;
       for(let n=0;n<perSystem*copies;n++)group.pieces.push(mm);
     }
