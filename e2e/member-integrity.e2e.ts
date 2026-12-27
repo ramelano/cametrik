@@ -25,6 +25,14 @@ async function seed(page: Page, payload: Record<string,unknown> = {}) {
     for(const [key,value] of Object.entries(base))localStorage.setItem(key,JSON.stringify(value));
   }, {settings:fixtureSettings,records:payload});
 }
+async function goQuoteStep(page:Page,target:number) {
+  const nav=page.getByRole("navigation",{name:"Teklif adımları"});
+  const steps=nav.getByRole("button");
+  await expect(steps).toHaveCount(6);
+  let current=await steps.evaluateAll(els=>els.findIndex(el=>el.hasAttribute("aria-current")));
+  if(target<current){await steps.nth(target).click();return;}
+  while(current<target){await page.getByRole("button",{name:"İleri",exact:true}).click();current++;await expect(steps.nth(current)).toHaveAttribute("aria-current","step");}
+}
 async function costDetails(page:Page) {
   const summary=page.locator("summary").filter({hasText:"İç maliyet, ekip ve kâr analizi"});
   if(!(await summary.evaluate(el=>(el.parentElement as HTMLDetailsElement).open))) await summary.click();
@@ -34,7 +42,7 @@ test("invalid tariffs are not saved, material confirmation and target are explic
   await seed(page,{"marhlab.tenant.qa.workshop-settings":{vatRate:20,installLaborPerM2:500,knockdownLaborPerM2:250,scrapRatePct:8}});
   await page.goto("/#/member/settings");
   await page.getByRole("button",{name:"Fiyatlandırma",exact:true}).click();
-  const glass=page.getByLabel("Cam m² Fiyatı (₺)",{exact:true});
+  const glass=page.getByLabel("8 mm baz cam m² fiyatı (₺)",{exact:true});
   await glass.fill("-20000"); await glass.press("Tab");
   await expect(glass).toHaveAttribute("aria-invalid","true");
   const vat=page.getByLabel("KDV Oranı (%)",{exact:true});
@@ -46,10 +54,10 @@ test("invalid tariffs are not saved, material confirmation and target are explic
   await page.goto("/#/member/studio");
   await page.locator("#quote-field-customerName").fill("SENTETİK E2E");
   await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await goQuoteStep(page,3);
   await page.locator("#quote-field-widthCm").fill("3500");
   await page.locator("#quote-field-heightCm").fill("2800");
-  await page.getByRole("button",{name:/Fiyat ve teklif/}).click(); await costDetails(page);
+  await goQuoteStep(page,5); await costDetails(page);
   await page.getByLabel("İşçilik türü").selectOption("knockdown");
   await expect(page.getByLabel("Mali Özet",{exact:true})).toContainText("2.450");
   await page.getByLabel("İşçilik türü").selectOption("install");
@@ -60,9 +68,9 @@ test("invalid tariffs are not saved, material confirmation and target are explic
   await page.getByLabel("Hedef tahmini kâr ₺").fill("25000");
   await page.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
   await expect(page.getByLabel("Mali Özet",{exact:true})).toContainText("25.000");
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await goQuoteStep(page,3);
   await page.locator("#quote-field-widthCm").fill("3600");
-  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();await costDetails(page);
+  await goQuoteStep(page,5);await costDetails(page);
   const warning=page.getByRole("alert").filter({hasText:"Ölçü veya ürün değişti"});
   await expect(warning).toBeVisible();
   await material.focus(); await material.press("Tab");
@@ -93,9 +101,7 @@ test("long customer PDF paginates and site output excludes commercial informatio
   expect(overflows).toBe(0);
   await page.getByRole("tab",{name:"Usta / Şantiye (Fiyatsız)"}).click();
   await expect(root).not.toContainText(/₺777|₺12\.345|₺2\.118\.144/);
-  const href=await page.getByRole("link",{name:"WhatsApp’ta alıcı seç"}).getAttribute("href");
-  expect(new URL(href!).pathname).toBe("/");
-  expect(decodeURIComponent(href!)).not.toContain("905550001122");
+  await expect(page.getByRole("link",{name:/WhatsApp/})).toHaveCount(0);
   await page.getByRole("button",{name:/PDF hazırla/}).click();
   await expect(page.getByRole("button",{name:/^PDF [İi]ndir$/})).toBeVisible({timeout:60000});
   const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:/^PDF [İi]ndir$/}).click()]);
@@ -135,25 +141,29 @@ test("preliminary glass rows cannot be issued or shared until the actual row is 
  await page.getByText("CAMQA001",{exact:true}).click();
  const editor=page.locator("#glass-order-editor");
  await expect(editor).toBeVisible();
- const confirm=editor.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/);
- await expect(confirm).toBeDisabled();
- await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
- await expect(editor.getByRole("button",{name:/Tahmini kontrol PDF indir/})).toBeVisible();
- await editor.getByText("Ölçüleri kontrol et / doğrula",{exact:true}).click();
+ await expect(editor.getByRole("button",{name:/WhatsApp/})).toHaveCount(0);
+ await expect(editor.getByText("Tahmini ölçü · Kesim için kullanılmaz.")).toBeVisible();
+ const [preliminary]=await Promise.all([page.waitForEvent("download"),editor.getByRole("button",{name:"Tahmini PDF indir"}).click()]);
+ expect(preliminary.suggestedFilename()).toMatch(/ON_KONTROL/i);
+ expect((await fs.readFile((await preliminary.path())!)).subarray(0,4).toString()).toBe("%PDF");
+ await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.glass-orders")!).find((row:any)=>row.id==="synthetic").orderStatus)).toBe("draft");
+ await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
  await expect(editor.getByLabel("Kesim EN (mm)",{exact:true})).toHaveValue("");
  await editor.getByLabel("Kesim EN (mm)",{exact:true}).fill("3344");
  await editor.getByLabel("Kesim BOY (mm)",{exact:true}).fill("852");
  await editor.getByLabel("Kesim ADET",{exact:true}).fill("6");
  await editor.getByLabel(/Ölçü kaynağı/).fill("SENTETİK imalat fişi");
  await editor.getByRole("button",{name:/Bu ölçüleri doğrula/}).click();
- await expect(confirm).toBeEnabled(); await confirm.check();
- await expect(editor.getByText("✓ Ölçüler bu oturumda onaylandı")).toBeVisible();
- await editor.getByRole("button",{name:"Camcı PDF’sini hazırla"}).click();
+ await expect(editor.getByText("✓ Gerçek ölçüler doğrulandı.")).toBeVisible();
+ const [finalPdf]=await Promise.all([page.waitForEvent("download"),editor.getByRole("button",{name:"PDF indir",exact:true}).click()]);
+ expect((await fs.readFile((await finalPdf.path())!)).subarray(0,4).toString()).toBe("%PDF");
+ expect(finalPdf.suggestedFilename()).not.toMatch(/ON_KONTROL/i);
+ await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
  await editor.getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
  await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF"]);
  await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).fill("3345");
- await expect(confirm).toBeDisabled();
- await expect(editor.getByText(/TAHMİNİ \/ DOĞRULANMAMIŞ ÖLÇÜLER/)).toBeVisible();
+ await expect(editor.getByRole("button",{name:/WhatsApp/})).toHaveCount(0);
+ await expect(editor.getByText("Tahmini ölçü · Kesim için kullanılmaz.")).toBeVisible();
 });
 
 test("new Winnice field reference: reversed glass, independent draft optimization and internal PDF",async({page})=>{
@@ -161,18 +171,21 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await page.goto("/#/member/studio");
   await page.locator("#quote-field-customerName").fill("SENTETIK REFERANS");
   await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
-  await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
+  await goQuoteStep(page,2);
   await page.getByLabel("1. cam rengi",{exact:true}).selectOption("Füme");await page.getByLabel("2. cam rengi",{exact:true}).selectOption("Şeffaf");
   await expect(page.getByLabel("Cam Rengi",{exact:true})).toHaveValue("Füme+Şeffaf");
+  await goQuoteStep(page,3);
+  await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
+  await goQuoteStep(page,4);
   const referencePanel=page.getByLabel("Belge ölçü referansı",{exact:true});
   await expect(referencePanel.getByText(/3000 × 2500, 3250 × 2200/)).not.toBeVisible();
+  await referencePanel.getByText("Belge referansı (isteğe bağlı)",{exact:true}).click();
   await referencePanel.getByText("ⓘ Örnek ölçüler ve referans bilgisi",{exact:true}).click();
   await expect(referencePanel.getByText(/3000 × 2500, 3250 × 2200/)).toBeVisible();
   await referencePanel.getByText("ⓘ Örnek ölçüler ve referans bilgisi",{exact:true}).click();
   await page.getByLabel(/Aynı yapılandırmayı kontrol ettim/).check();
   await expect(page.getByLabel("Tahmini cam ölçüsü ve hesaplama")).toContainText("2644 × 686 mm");
-  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();await costDetails(page);
+  await goQuoteStep(page,5);await costDetails(page);
   const panel=page.getByLabel("Referanslı malzeme ve kesim planı",{exact:true});
   await expect(panel).toContainText("15 boy");await expect(panel).toContainText("387 mm");await expect(panel).toContainText("51.729 mm");
   await panel.getByText(/PDF malzemelerini seç/).click();
@@ -187,7 +200,7 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   }
   await panel.getByText("İç maliyet analizi · isteğe bağlı",{exact:true}).click();
   await expect(panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"})).toBeDisabled();
-  for(const [label,value] of [["Cam / m²", "1000"],["Alüminyum / kg","300"],["Aksesuar + motor toplamı","100"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
+  for(const [label,value] of [["Cam / m²", "1625"],["Alüminyum / kg","366.74"],["Aksesuar + motor toplamı","6733.90"],["İşçilik + yol toplamı","300"],["Diğer gider toplamı","0"]])await panel.getByLabel(label+" (₺, KDV hariç)",{exact:true}).fill(value);
   await expect(panel.getByLabel("Maliyet analizi sonucu")).toContainText("Kâr oranı");
   await panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"}).click();
   await expect(panel.getByLabel("Hazır referans PDF")).toContainText("İç maliyet analizi PDF hazır");
@@ -195,6 +208,8 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF","%PDF"]);
   const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"PDF İndir",exact:true}).click()]);
   const pdf=await fs.readFile((await cost.path())!);expect(pdf.subarray(0,4).toString()).toBe("%PDF");
+  await panel.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
+  await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).toHaveValue(/36[.]?339[.,]27/);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]"))).toEqual([]);
   // These preview documents cannot create a real stock, quote or accounting record.
 });
@@ -229,12 +244,17 @@ test("customer, site and manufacturing share real private files without choosing
  await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF"]);
  await expect(page.getByRole("button",{name:"PDF İndir",exact:true})).toBeVisible();
 });
-test("desktop WhatsApp choice opens with PDF download only, no personal details in URL",async({page})=>{
+test("tablet/desktop without file sharing downloads PDF without a bare WhatsApp message",async({page})=>{
+ await page.setViewportSize({width:820,height:1180});
  await mockDesktopShare(page);await seed(page,{"marhlab.tenant.qa.quotes":[qaQuote]});await page.goto("/#/member/approved");await page.getByRole("button",{name:"Teklif PDF",exact:true}).first().click();
- await page.getByRole("button",{name:/PDF hazırla/}).click();await expect(page.getByRole("button",{name:"PDF İndir",exact:true})).toBeVisible();
- const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"WhatsApp’ı aç ve PDF indir"}).click()]);
- expect((await fs.readFile((await download.path())!)).subarray(0,4).toString()).toBe("%PDF");const opened=await page.evaluate(()=>(window as any).__shareQa.opened as string[]);expect(opened).toHaveLength(1);expect(new URL(opened[0]).pathname).toBe("/");expect(decodeURIComponent(opened[0])).not.toMatch(/PRIVATE QA|05550001122|WA-QA|₺/);
- const [separate]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"PDF İndir",exact:true}).click()]);expect(separate.suggestedFilename()).toBe(download.suggestedFilename());expect(await page.evaluate(()=>(window as any).__shareQa.opened.length)).toBe(1);
+ await page.getByRole("button",{name:/PDF hazırla/}).click();
+ await expect(page.getByRole("button",{name:"WhatsApp’ta PDF paylaş"})).toHaveCount(0);
+ await expect(page.getByRole("link",{name:/WhatsApp Web’i aç/})).toHaveCount(0);
+ const [download]=await Promise.all([page.waitForEvent("download"),page.getByRole("button",{name:"PDF İndir",exact:true}).click()]);
+ expect((await fs.readFile((await download.path())!)).subarray(0,4).toString()).toBe("%PDF");
+ expect(await page.evaluate(()=>(window as any).__shareQa.opened)).toEqual([]);
+ const link=page.getByRole("link",{name:/WhatsApp Web’i aç/});await expect(link).toBeVisible();
+ const href=await link.getAttribute("href");expect(new URL(href!).search).toBe("");expect(decodeURIComponent(href!)).not.toMatch(/PRIVATE QA|05550001122|WA-QA|₺/);
 });
 test("finance ledger report and receipt are real downloadable PDFs with share action",async({page})=>{
  await mockNativeFileShare(page);await seed(page,{"marhlab.tenant.qa.quotes":[qaQuote],"marhlab.tenant.qa.finance":[{id:"receipt-wa",kind:"income",date:today,amount:5000,quoteId:qaQuote.id,quoteCode:qaQuote.orderCode,customerName:qaQuote.customerName,documentType:"makbuz",documentNo:"QA-MKB",description:"Sentetik tahsilat",paymentMethod:"Nakit"}]});
@@ -254,11 +274,13 @@ test("mobile glass review guides user to the first missing row, opens details, f
   await page.goto("/#/member/glass");
   await page.getByText("CAMUX001",{exact:true}).click();
   const editor=page.locator("#glass-order-editor"), info=editor.getByText("ⓘ Ölçü doğrulama bilgisi",{exact:true});
+  await expect(editor.locator("#glass-exact-measures")).not.toHaveAttribute("open","");
+  await editor.locator("#glass-exact-measures > summary").click();
   await expect(info.locator("..")).not.toHaveAttribute("open","");
   await expect(editor.getByText(/Genel tahmin, üreticiye ait/)).not.toBeVisible();
   await info.click();await expect(editor.getByText(/Genel tahmin, üreticiye ait/)).toBeVisible();await info.click();
-  const confirm=editor.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/);
-  await expect(confirm).toBeDisabled();
+  const finalShare=editor.getByRole("button",{name:/WhatsApp/});
+  await expect(finalShare).toHaveCount(0);
   await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
   const r1=editor.locator("#glass-review-row-0"),r2=editor.locator("#glass-review-row-1");
   await expect(r1).toHaveAttribute("data-invalid","true");
@@ -275,11 +297,11 @@ test("mobile glass review guides user to the first missing row, opens details, f
   await expect(r1.getByLabel("Kesim ADET",{exact:true})).toHaveValue("6");
   await expect(r1.getByLabel(/Ölçü kaynağı/)).toHaveValue("");
   await expect(r1.getByText("Tahmini / doğrulanmadı",{exact:true})).toBeVisible();
-  await expect(confirm).toBeDisabled();
+  await expect(finalShare).toHaveCount(0);
   await r1.getByLabel(/Ölçü kaynağı/).fill("İzole QA teknik belge");
   await r1.getByRole("button",{name:"Bu ölçüleri doğrula"}).click();
   await expect(r1).toHaveAttribute("data-verified","true");
-  await expect(confirm).toBeDisabled();
+  await expect(finalShare).toHaveCount(0);
   await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
   await expect(r2.locator("[data-glass-row-review]")).toHaveAttribute("open","");
   await expect(r2).toHaveAttribute("data-invalid","true");
@@ -289,8 +311,7 @@ test("mobile glass review guides user to the first missing row, opens details, f
   await r2.getByLabel(/Ölçü kaynağı/).fill("İzole QA teknik belge");
   await r2.getByRole("button",{name:"Bu ölçüleri doğrula"}).click();
   await expect(r2).toHaveAttribute("data-verified","true");
-  await editor.getByRole("button",{name:/Tüm satırlar hazır · Onaya git/}).click();
-  await expect(confirm).toBeFocused();await confirm.check();
+  await expect(finalShare).toBeVisible();
   await editor.getByRole("button",{name:/Cam siparişi verildi · Fiyat gerekli/}).click();
   const price=editor.locator("#glass-unit-price");
   await expect(price).toHaveAttribute("aria-invalid","true");await expect(price).toBeFocused();
@@ -309,6 +330,8 @@ test("glass calculation disclosures stay closed in linked order; drawing, totals
   await seed(page,{"marhlab.tenant.qa.quotes":[source],"marhlab.tenant.qa.glass-orders":[{id:"guide-order",orderCode:"CAM-GUIDE",customerName:"SENTETIK",quoteId:source.id,quoteCode:source.orderCode,orderStatus:"draft",lines:[{id:"guide-line",widthMm:3094,heightMm:752,quantity:6,glassColor:"Şeffaf+Füme",glassFeature:"4+12+4 Isıcam Temper+Rodaj",note:"QA",holeNote:"",measureSource:"estimate"}]}]});
   await page.goto("/#/member/glass");await page.getByText("CAM-GUIDE",{exact:true}).click();
   const guide=page.getByRole("region",{name:"Tahmini cam ölçüsü ve hesaplama"});
+  await expect(guide).not.toBeVisible();
+  await page.getByText("Ölçü hesabı ve çizim",{exact:true}).click();
   await expect(guide).toBeVisible();
   const method=guide.getByText("ⓘ Hesaplama yöntemi",{exact:true});
   const calibrated=guide.locator("article").nth(0);
@@ -339,7 +362,7 @@ test("glass calculation disclosures stay closed in linked order; drawing, totals
     await exact.getByText("ⓘ Kaynak ve kapsam",{exact:true}).click();
     await expect(exact.getByText(/Bu ölçüler aynı ebatlı belgeden/)).toBeVisible();
     await exact.getByText("ⓘ Kaynak ve kapsam",{exact:true}).click();
-    await expect(page.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/)).toBeDisabled();
+    await expect(page.locator("#glass-order-editor").getByRole("button",{name:/WhatsApp/})).toHaveCount(0);
     expect(await guide.evaluate(el=>el.scrollWidth <= el.clientWidth+2)).toBeTruthy();
   }
 });
@@ -352,7 +375,8 @@ test("linked quote draft dimensions can fill all empty review fields without pre
   ]}]});
   await page.goto("/#/member/glass");await page.getByText("CAM-PREFILL",{exact:true}).click();
   const editor=page.locator("#glass-order-editor"),r1=editor.locator("#glass-review-row-0"),r2=editor.locator("#glass-review-row-1");
-  const confirm=editor.getByLabel(/Yukarıdaki doğrulanmış tüm gerçek/);
+  const finalShare=editor.getByRole("button",{name:/WhatsApp/});
+  await editor.locator("#glass-exact-measures > summary").click();
   await r1.getByText("Ölçüleri kontrol et / doğrula",{exact:true}).click();
   await r1.getByLabel("Kesim EN (mm)",{exact:true}).fill("3095");
   await editor.getByRole("button",{name:"Tüm boş ölçü alanlarını otomatik doldur"}).click();
@@ -365,7 +389,7 @@ test("linked quote draft dimensions can fill all empty review fields without pre
   await expect(r2.getByLabel("Kesim ADET",{exact:true})).toHaveValue("3");
   await expect(r2.getByLabel(/Ölçü kaynağı/)).toHaveValue("");
   await expect(editor.getByText("0/2 satır doğrulandı",{exact:true})).toBeVisible();
-  await expect(confirm).toBeDisabled();
+  await expect(finalShare).toHaveCount(0);
   const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.glass-orders")!).find((x:any)=>x.id==="prefill-order"));
   expect(persisted.lines.map((l:any)=>[l.widthMm,l.measureSource,l.measureReview])).toEqual([[3094,"estimate",undefined],[3100,"estimate",undefined]]);
   await r1.getByRole("button",{name:"Bu ölçüleri doğrula"}).click();
@@ -373,10 +397,10 @@ test("linked quote draft dimensions can fill all empty review fields without pre
   await r1.getByLabel(/Ölçü kaynağı/).fill("QA gerçek teknik ölçüm");
   await r1.getByRole("button",{name:"Bu ölçüleri doğrula"}).click();
   await expect(r1).toHaveAttribute("data-verified","true");
-  await expect(confirm).toBeDisabled();
+  await expect(finalShare).toHaveCount(0);
   await r2.getByLabel(/Ölçü kaynağı/).fill("QA gerçek teknik ölçüm");
   await r2.getByRole("button",{name:"Bu ölçüleri doğrula"}).click();
-  await expect(confirm).toBeEnabled(); await expect(confirm).not.toBeChecked();
+  await expect(finalShare).toBeVisible();
   await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
   await expect(editor.getByRole("button",{name:"Tüm boş ölçü alanlarını otomatik doldur"})).toHaveCount(0);
 });
@@ -391,20 +415,20 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   const customer=page.getByRole("region",{name:"Müşteri seçimi"});
   const pricing=page.getByRole("region",{name:"Satış fiyatı ve kâr seçimi"});
   await expect(customer).toBeVisible();
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await page.getByRole("button",{name:/2 Proje/}).click();
   await expect(customer.getByText("Önce kayıtlı bir müşteri seçin veya yeni müşteriyi kaydedin.")).toBeVisible();
-  await expect(page.getByRole("region",{name:"Sistem ve ölçü"})).not.toBeVisible();
+  await expect(page.getByRole("region",{name:"Ölçüler"})).not.toBeVisible();
   await customer.getByLabel("Müşteri ara",{exact:true}).fill("1112233");
   await expect(customer.getByRole("button",{name:/QA Diğer/})).toHaveCount(0);
   await customer.getByRole("button",{name:/QA Mevcut/}).click();
   await expect(customer.getByText("✓ Seçilen müşteri",{exact:true})).toBeVisible();
   await expect(customer.locator("#quote-field-customerName")).toHaveValue("QA Mevcut");
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await goQuoteStep(page,3);
   await page.locator("#quote-field-widthCm").fill("3500");await page.locator("#quote-field-heightCm").fill("2800");
-  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();
+  await goQuoteStep(page,5);
   const cost=page.locator("summary").filter({hasText:"İç maliyet, ekip ve kâr analizi"});
   await expect(pricing).toBeVisible();await expect(cost.locator("..")).not.toHaveAttribute("open","");
-  await expect(pricing.getByRole("button",{name:"Birim fiyat / Kâr (%)",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(pricing.getByRole("button",{name:"Birim fiyat",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(pricing.getByLabel("m² satış fiyatı (₺)",{exact:true})).toBeVisible();
   await pricing.getByLabel("m² satış fiyatı (₺)",{exact:true}).fill("20000");
   await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("196.000");
@@ -413,13 +437,13 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   await pricing.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
   await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("25.000");
   await expect(cost.locator("..")).not.toHaveAttribute("open","");
-  for(const width of [390,1440]){
+  for(const width of [390,768,820,1024,1440]){
     await page.setViewportSize({width,height:900});
     const button=pricing.getByRole("button",{name:"Hedef kâr (₺)",exact:true});
     expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await pricing.evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
   }
-  await page.getByRole("button",{name:/Müşteri ve proje/}).click();
+  await goQuoteStep(page,0);
   await customer.getByRole("button",{name:"Müşteriyi değiştir",exact:true}).click();
   await customer.getByRole("button",{name:"+ Yeni müşteri",exact:true}).click();
   await customer.locator("#quote-field-customerName").fill("QA Mevcut");
@@ -432,13 +456,13 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   await expect(customer.locator("#quote-field-customerName")).toHaveValue("QA Yeni");
   const records=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
   expect(records.map((c:any)=>c.name).sort()).toEqual(["QA Diğer","QA Mevcut","QA Yeni"].sort());
-  await page.getByRole("button",{name:/Sistem ve ölçü/}).click();
+  await goQuoteStep(page,3);
   await expect(page.locator("#quote-field-widthCm")).toHaveValue("3500");
-  await page.getByRole("button",{name:"Cephe / Sistem Sepete Ekle",exact:true}).click();
+  await page.getByRole("button",{name:"Ölçü ekle",exact:true}).click();
   await page.locator("#quote-field-widthCm").fill("2000");await page.locator("#quote-field-heightCm").fill("2000");
-  await page.getByRole("button",{name:"Cephe / Sistem Sepete Ekle",exact:true}).click();
-  await page.getByRole("button",{name:/Fiyat ve teklif/}).click();
-  await pricing.getByRole("button",{name:"Birim fiyat / Kâr (%)",exact:true}).click();
+  await page.getByRole("button",{name:"Ölçü ekle",exact:true}).click();
+  await goQuoteStep(page,5);
+  await pricing.getByRole("button",{name:"Birim fiyat",exact:true}).click();
   const rates=pricing.getByLabel(/m² satış fiyatı \(₺\)/);
   await expect(rates).toHaveCount(2);
   await rates.nth(0).fill("10000");await rates.nth(1).fill("20000");
@@ -447,4 +471,80 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.items?.map((i:any)=>i.unitPrice))).toEqual([10000,20000]);
   const finalCustomers=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
   expect(finalCustomers.filter((c:any)=>c.name==="QA Yeni")).toHaveLength(1);
+});
+
+test("Cam PDF customer and project selection fills estimates and downloads once without debt or share",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await mockNativeFileShare(page);
+  const source={...qaQuote,id:"glass-pdf-q",orderCode:"GLASS-PDF-QA",customerName:"SENTETIK CAM",projectTitle:"QA Balkon",items:qaQuote.items.map(item=>({...item,angleDeg:0}))};
+  await seed(page,{"marhlab.tenant.qa.quotes":[source],"marhlab.tenant.qa.customers":[{id:"glass-pdf-c",name:"SENTETIK CAM"}]});
+  await page.goto("/#/member/glass");
+  await page.getByRole("button",{name:"Yeni cam siparişi"}).click();
+  const editor=page.locator("#glass-order-editor");
+  await editor.getByRole("combobox",{name:"Müşteri",exact:true}).selectOption("glass-pdf-c");
+  await editor.getByRole("combobox",{name:"Proje / teklif",exact:true}).selectOption(source.id);
+  expect(Number(await editor.getByLabel("En (mm)",{exact:true}).filter({visible:true}).first().inputValue())).toBeGreaterThan(0);
+  await expect(editor.locator("#glass-exact-measures")).not.toHaveAttribute("open","");
+  await expect(editor.getByRole("button",{name:/WhatsApp/})).toHaveCount(0);
+  const [pdf]=await Promise.all([page.waitForEvent("download"),editor.getByRole("button",{name:"Tahmini PDF indir"}).click()]);
+  expect(pdf.suggestedFilename()).toMatch(/^ON_KONTROL_/);
+  expect((await fs.readFile((await pdf.path())!)).subarray(0,4).toString()).toBe("%PDF");
+  const data=await page.evaluate(()=>({orders:JSON.parse(localStorage.getItem("marhlab.tenant.qa.glass-orders")||"[]"),finance:JSON.parse(localStorage.getItem("marhlab.tenant.qa.finance")||"[]"),shared:(window as any).__shareQa.files}));
+  expect(data.orders).toHaveLength(1);expect(data.orders[0].orderStatus).toBe("draft");
+  expect(data.orders[0].lines.every((line:any)=>!line.measureReview)).toBeTruthy();
+  expect(data.finance).toEqual([]);expect(data.shared).toEqual([]);
+});
+
+test("tablet guided quote wizard shows one stage at a time and preserves the selected project",async({page})=>{
+  await page.setViewportSize({width:820,height:1180});
+  await seed(page,{"marhlab.tenant.qa.customers":[{id:"cam-qa",name:"Tablet QA",phone:"05551112233",addresses:[]}]});
+  await page.goto("/#/member/studio");
+  const nav=page.getByRole("navigation",{name:"Teklif adımları"});
+  const steps=nav.getByRole("button");
+  const checkStep=async(index:number)=>{
+    await expect(steps.nth(index)).toHaveAttribute("aria-current","step");
+    for(let i=0;i<6;i++){
+      const section=page.locator("#studio-step-"+i);
+      if(i===index)await expect(section).toBeVisible();else await expect(section).not.toBeVisible();
+    }
+    await expect(page.locator("#studio-live-preview")).not.toBeVisible();
+    expect(await page.locator("#quote-field-form").evaluate(el=>el.scrollWidth<=el.clientWidth+2)).toBeTruthy();
+    if(index<5)expect((await page.getByRole("button",{name:"İleri",exact:true}).boundingBox())!.height).toBeGreaterThanOrEqual(48);
+  };
+  await checkStep(0);await page.getByRole("button",{name:/Tablet QA/}).click();
+  await goQuoteStep(page,1);await checkStep(1);
+  await page.getByLabel("Proje Adı",{exact:true}).fill("Reyyan Tablet Projesi");
+  await goQuoteStep(page,2);await checkStep(2);
+  await page.getByLabel("Sistem / Profil Serisi").selectOption("alya-katlanir");
+  await page.getByLabel("Sistem / Profil Serisi").selectOption("giosafe-giyotin");
+  await goQuoteStep(page,3);await checkStep(3);
+  await page.locator("#quote-field-widthCm").fill("2800");await page.locator("#quote-field-heightCm").fill("2301");
+  await goQuoteStep(page,4);await checkStep(4);
+  await expect(page.getByLabel("Tahmini cam ölçüsü ve hesaplama")).toBeVisible();
+  await expect(page.getByText("ⓘ Örnek ölçüler ve referans bilgisi",{exact:true})).not.toBeVisible();
+  await page.setViewportSize({width:1180,height:820});
+  await goQuoteStep(page,5);await checkStep(5);
+  await expect(page.getByText("Kâr oranı (maliyete göre)",{exact:true})).toBeVisible();
+  await expect(page.getByText("Kâr marjı (satışa göre)",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:"PDF oluştur",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:/Perakende %/}).click();
+  await expect(page.getByLabel("m² satış fiyatı (₺)",{exact:true})).not.toHaveValue("0");
+  const calculator=page.getByLabel("Gio-Safe tahmini tüketim maliyeti",{exact:true});
+  await calculator.getByText("Gio-Safe malzeme maliyetini hesapla · tahmin",{exact:true}).click();
+  await calculator.getByRole("button",{name:"Belgedeki fiyatları doldur",exact:true}).click();
+  await expect(calculator.getByLabel("Motor ve aksesuar · tüm proje (₺, KDV hariç)",{exact:true})).toHaveValue("");
+  await expect(calculator.getByRole("button",{name:"Malzeme maliyetine aktar"})).toBeDisabled();
+  await calculator.getByLabel("Motor ve aksesuar · tüm proje (₺, KDV hariç)",{exact:true}).fill("6733,90");
+  await expect(calculator.getByLabel("Tahmini net malzeme sonucu")).toContainText("36.339,27");
+  await calculator.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
+  await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).toHaveValue(/36[.]?339[.,]27/);
+  await calculator.getByText("Gio-Safe malzeme maliyetini hesapla · tahmin",{exact:true}).click();
+  await page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)").fill("36000");
+  await page.getByRole("button",{name:"Kâr oranı (%)",exact:true}).click();
+  await page.getByLabel("Hedef kâr oranı (%)",{exact:true}).fill("55");
+  await page.getByRole("button",{name:"Hedefi Fiyata Uygula",exact:true}).click();
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("%55,0");
+  await page.screenshot({path:"/tmp/cametrik-wizard-tablet-price.png"});
+  await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="Tablet QA")?.projectTitle)).toEqual("Reyyan Tablet Projesi");
 });

@@ -269,3 +269,18 @@
 #glass-order-editor .glass-share-actions>.glass-detail{min-width:0}
 #glass-order-editor .glass-share-actions a{min-height:44px}
 @media(max-width:640px){.glass-price-list li{grid-template-columns:minmax(0,1fr) auto}.glass-price-list li>div:last-child{grid-column:1/-1}.glass-module-nav button{flex:1 1 auto}.glass-order-search{max-width:none}#glass-order-editor .glass-share-actions{grid-template-columns:1fr}}
+
+
+/* Camcı PDF: seçim, ölçü, tek ana belge eylemi. Ayrıntılar isteğe bağlı. */
+.glass-simple-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.glass-simple-heading :is(h2,h3){font-size:1rem;line-height:1.25;font-weight:800;margin:0}
+.glass-simple-heading span{font-size:.8125rem;color:var(--ds-muted,#cbd5e1);font-variant-numeric:tabular-nums}
+#glass-order-editor .glass-share-primary{grid-column:1/-1;min-width:0}
+#glass-order-editor .glass-document-warning{margin:0;font-size:.8125rem;line-height:1.5}
+#glass-order-editor .glass-workflow{gap:12px}
+#glass-order-editor .glass-order-confirmation{padding:12px;gap:8px}
+#glass-order-editor .glass-detail{min-width:0}
+@media (max-width: 1024px){
+  .glass-order-table-wrap{display:none}
+  .glass-line-cards{display:grid;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+}

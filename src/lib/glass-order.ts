@@ -719,12 +719,10 @@ export function glassWhatsAppUrl(order: GlassOrder, prices: GlassSupplierPrice[]
   return `https://wa.me/${digits}?text=${encodeURIComponent(formatGlassWhatsApp(order, prices, companyName))}`;
 }
 
-/** Opens only an editable WhatsApp message. No PDF can be attached through
- * wa.me, and order/quote free text may contain private customer details. */
-export function glassPdfWhatsAppUrl(supplierWhatsapp = "") {
-  const digits = normalizeWhatsAppDigits(supplierWhatsapp);
-  const text = "Merhaba, cam siparişi PDF belgesini ekliyorum. Lütfen ölçüleri ve cam özelliklerini kontrol eder misiniz?";
-  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
+/** Deprecated navigation only. A WhatsApp URL can never attach a PDF.
+ * The user chooses the recipient and adds the downloaded document manually. */
+export function glassPdfWhatsAppUrl(_supplierWhatsapp = "") {
+  return "https://web.whatsapp.com/";
 }
 
 export function normalizeGlassLine(value: unknown): GlassOrderLine {

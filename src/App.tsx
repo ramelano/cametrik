@@ -15,6 +15,7 @@ import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
 import { referenceMaterialPlan } from "./lib/giosafe-materials";
 import { ReferenceMaterialPanel } from "./components/ReferenceMaterialPanel";
+import { GioSafeCostCalculator } from "./components/GioSafeCostCalculator";
 import { matchingDocumentReference, selectedDocumentReference, referenceSeriesLabel, documentReferenceNote, documentReferenceGlassFeature } from "./lib/document-reference";
 import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
@@ -77,7 +78,6 @@ import { WorkOverview } from "./components/WorkOverview";
 import "./customer-first.css";
 import { formatTabBadge } from "./lib/quote-badge";
 import { generateQuotePdf, printQuoteFallback } from "./lib/quote-pdf";
-import { WHATSAPP_RECIPIENT_URL } from "./lib/prepared-file-share";
 import { PreparedPdfActions } from "./components/PreparedPdfActions";
 import { A4PreviewFit } from "./components/A4PreviewFit";
 import { readQuoteDeliveryDate, stripPackedDeliveryDate, unpackQuoteDeliveryDate, withQuoteDeliveryDate } from "./lib/quote-schedule";
@@ -2155,6 +2155,7 @@ export default function App() {
   const [materialOverrideGeometry, setMaterialOverrideGeometry] = useState("");
   const [refreshCostEstimate, setRefreshCostEstimate] = useState(false);
   const [targetProfit, setTargetProfit] = useState(185000);
+  const [targetProfitPct, setTargetProfitPct] = useState(30);
   const [priceMode, setPriceMode] = useState("unit");
   const [siteMode, setSiteMode] = useState(false);
   const [laborKind, setLaborKind] = useState<LaborKind>("install");
@@ -2432,7 +2433,7 @@ export default function App() {
     const found = SYSTEM_SERIES.find((s) => s.id === newSeriesId);
     if (found) {
       setCustomUnitPrice(found.defaultUnitPrice);
-      setProjectTitle(found.shortName);
+      setProjectTitle(prev => !prev.trim() || SYSTEM_SERIES.some(series => series.shortName === prev) ? found.shortName : prev);
       if (found.category === "Giyotin") {
         setMotorized(true);
         setPanels(3);
@@ -2505,7 +2506,7 @@ export default function App() {
     selectedArchiveCustomerId: selectedArchiveCustomer?.id || "", selectedCategory, facadeName, selectedSeriesId, widthCm, heightCm,
     panels, openingDirection, angleDeg, quantity, glassType, glassColor, aluminumColor, motorized, customUnitPrice, glassReferenceId, basketItems,
     discountPercent, vatIncluded, showValidity, validityDays, quoteTerms, siteCity, travelCost, teamSize, workDays, profitTier,
-    targetProfit, priceMode, siteMode, laborKind, materialCostOverride, materialOverrideGeometry, refreshCostEstimate };
+    targetProfit, targetProfitPct, priceMode, siteMode, laborKind, materialCostOverride, materialOverrideGeometry, refreshCostEstimate };
   const draftSignature = JSON.stringify(draftValues);
   if (draftBaselineRef.current === null) draftBaselineRef.current = draftSignature;
   const draftIsDirty = draftBaselineRef.current !== draftSignature;
@@ -2515,7 +2516,7 @@ export default function App() {
   const restoreDraftFields = (values: Record<string, any>) => {
     setStudioStep(0); setStudioPreview(false);
     setQuoteValidationMode(null);
-    setGlassReferenceId("");
+    setGlassReferenceId(""); setTargetProfitPct(30);
     const setters: Record<string, (value: any) => void> = { editingQuoteId: setEditingQuoteId, editingItemId: setEditingItemId, orderCode: setOrderCode,
       projectTitle: setProjectTitle, customerName: setCustomerName, customerPhone: setCustomerPhone, customerAddress: setCustomerAddress,
       selectedCategory: setSelectedCategory, facadeName: setFacadeName, selectedSeriesId: setSelectedSeriesId, widthCm: setWidthCm,
@@ -2523,7 +2524,7 @@ export default function App() {
       glassType: setGlassType, glassColor: setGlassColor, aluminumColor: setAluminumColor, motorized: setMotorized, customUnitPrice: setCustomUnitPrice, glassReferenceId: setGlassReferenceId,
       basketItems: setBasketItems, discountPercent: setDiscountPercent, vatIncluded: setVatIncluded, showValidity: setShowValidity,
       validityDays: setValidityDays, quoteTerms: setQuoteTerms, siteCity: setSiteCity, travelCost: setTravelCost, teamSize: setTeamSize,
-      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, priceMode: setPriceMode, siteMode: setSiteMode, laborKind: setLaborKind, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate };
+      workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, targetProfitPct: setTargetProfitPct, priceMode: setPriceMode, siteMode: setSiteMode, laborKind: setLaborKind, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate };
     Object.entries(setters).forEach(([k, setter]) => { if (Object.prototype.hasOwnProperty.call(values, k)) setter(values[k]); });
     const archived=customers.find(c => c.id === values.selectedArchiveCustomerId) || null;
     setSelectedArchiveCustomer(archived);
@@ -2540,7 +2541,7 @@ export default function App() {
       glassColor: "Şeffaf+Füme", aluminumColor: "Antrasit Gri", motorized: system.mechType === "giyotin", customUnitPrice: system.defaultUnitPrice,
       basketItems: [], discountPercent: 0, vatIncluded: workshopSettings.vatOnProjects, showValidity: true, validityDays: 7,
       quoteTerms: firmSettings.termsTemplate, siteCity: firmSettings.cityTariffs?.[0]?.city || "Merkez", travelCost: 0, teamSize: 2,
-      workDays: 1, profitTier: "retail", targetProfit: 0, priceMode: "unit", siteMode: false, laborKind: "install", materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false });
+      workDays: 1, profitTier: "retail", targetProfit: 0, targetProfitPct: 30, priceMode: "unit", siteMode: false, laborKind: "install", materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false });
     const archiveMatch=prefillCustomer?.id ? customers.find(c=>c.id===prefillCustomer.id) :
       prefillCustomer?.name ? customers.find(c=>customerNameKey(c.name)===customerNameKey(prefillCustomer.name)) : null;
     setSelectedArchiveCustomer(archiveMatch || null);
@@ -2737,13 +2738,18 @@ export default function App() {
     else if (!teamSize || !workDays) { setTeamSize(2); setWorkDays(1); }
   };
   const applyStudioTier=(tier:ProfitTier)=>{
-                              const kind = tier === "knockdown" ? "knockdown" : "install";
-                              const base = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100);
-                              const area = Number(widthCm) * Number(heightCm) / 10000;
-                              if (!Number.isFinite(base) || base <= 0 || !(area > 0)) { showToast("Ölçüleri ve geçerli malzeme tarifelerini doğrulayın.", "warning"); return; }
-                              const labor = calcLaborCost(workshopSettings, kind, area, 2 * (Number(widthCm) + Number(heightCm)) / 100) / area;
-                              setProfitTier(tier); setQuoteLaborKind(kind);
-                              setCustomUnitPrice(applyProfitMargin(base + labor, profitPctForTier(workshopSettings, tier)));
+    const kind = tier === "knockdown" ? "knockdown" : "install";
+    const priced = effectiveItems.map(item=>{
+      const base=estimateItemCostPerM2(item,SYSTEM_SERIES,estimateSettings.aluminumKgPrice,estimateSettings.glassPricePerM2)*(1+workshopSettings.scrapRatePct/100);
+      const area=Number(item.widthCm)*Number(item.heightCm)/10000;
+      if(!Number.isFinite(base)||base<=0||!(area>0))return null;
+      const labor=calcLaborCost(workshopSettings,kind,area,2*(Number(item.widthCm)+Number(item.heightCm))/100)/area;
+      const price=applyProfitMargin(base+labor,profitPctForTier(workshopSettings,tier));
+      return Number.isFinite(price)&&price>=0?{id:item.id,price}:null;
+    });
+    if(!priced.length||priced.some(item=>!item)){showToast("Ölçüleri ve geçerli malzeme tarifelerini doğrulayın.","warning");return;}
+    setProfitTier(tier);setQuoteLaborKind(kind);
+    for(const item of priced)if(item)setStudioItemPrice(item.id,item.price);
   };
   const setStudioItemPrice=(id:string,value:number|null)=>{
     if(!basketItems.length||editingItemId===id){setCustomUnitPrice(value);return;}
@@ -2763,7 +2769,8 @@ export default function App() {
     materialOverride: invalidMaterialOverride ? null : materialCostOverride,
   }, financialSummary, refreshCostEstimate ? undefined : existingCostEstimate);
 
-  const targetShortfall = priceMode === "target" && (!Number.isFinite(Number(targetProfit)) || Number(targetProfit) < 0 || !studioCostSummary.costValid || studioCostSummary.profit + 0.01 < Number(targetProfit));
+  const profitTargetValue=priceMode==="percent"?Number(targetProfitPct)*studioCostSummary.totalCost/100:Number(targetProfit);
+  const targetShortfall = (priceMode === "target"||priceMode==="percent") && (!Number.isFinite(profitTargetValue) || profitTargetValue < 0 || !studioCostSummary.costValid || studioCostSummary.profit + 0.01 < profitTargetValue);
   const applyTargetProfit = () => {
     if (invalidMaterialOverride) { showToast("Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.", "warning"); return; }
     if (effectiveItems.some(item => quoteItemFieldErrors(item).some(error => error.field !== "unitPrice"))) {
@@ -2774,7 +2781,7 @@ export default function App() {
       showToast("Geçerli malzeme tarifeleri, ölçüler, işçilik ve saha giderleri gerekli. Doğrulanmış malzeme toplamı da girebilirsiniz.", "warning");
       return;
     }
-    const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, Number(targetProfit), Number(discountPercent));
+    const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, profitTargetValue, Number(discountPercent));
     if (!plan) {
       showToast("Hedef kâr hesaplanamadı. Ölçüleri, maliyeti, hedefi ve %0–60 iskonto oranını kontrol edin.", "warning");
       return;
@@ -2790,7 +2797,7 @@ export default function App() {
       }));
       if (editingItemId && prices.has(editingItemId)) setCustomUnitPrice(prices.get(editingItemId));
     }
-    showToast("Hedef kâr teklif fiyatına uygulandı. İskonto hesaba katıldı; KDV kâra dahil edilmedi.");
+    showToast("Hedef kâr uygulandı.");
   };
 
   const matchingCustomers = useMemo(() => {
@@ -3194,6 +3201,7 @@ export default function App() {
     setEditingItemId(null);
     setGlassReferenceId("");
     setFacadeName(`${editingItemId ? basketItems.length + 1 : nextIndex + 1}. Cephe / Balkon`);
+    setWidthCm(0);setHeightCm(0);
     showToast(editingItemId ? "Teklif kalemi güncellendi." : `"${item.facadeName}" teklif sepetine eklendi.`);
   };
 
@@ -3264,14 +3272,14 @@ export default function App() {
       const isCurrent = mode === "current" || !basketItems.length || item.id === editingItemId;
       quoteItemFieldErrors(item).forEach(error => {
         if (isCurrent) add(error.field, error.message);
-        else issues.push({ target: `quote-row-${item.id}`, rowId: item.id, message: `${index + 1}. cephe (${item.facadeName || "Adsız"}): ${error.message}` });
+        else issues.push({ target: error.field==="unitPrice"?`quote-price-${item.id}`:`quote-row-${item.id}`, rowId: item.id, message: `${index + 1}. cephe (${item.facadeName || "Adsız"}): ${error.message}` });
       });
     });
     return issues;
   };
   const quoteIssues = quoteIssuesFor(quoteValidationMode);
   const focusQuoteIssue = (target: string) => {
-    const step = target === "quote-field-discountPercent" ? 2 : ["quote-field-orderCode","quote-field-customerName","quote-field-customerPhone","quote-field-form"].includes(target) ? 0 : 1;
+    const step = (["quote-field-discountPercent","quote-field-unitPrice"].includes(target)||target.startsWith("quote-price-")) ? 5 : target === "quote-field-orderCode" ? 1 : ["quote-field-customerName","quote-field-customerPhone","quote-field-form"].includes(target) ? 0 : 3;
     setStudioStep(step);
     requestAnimationFrame(() => {
       const original=document.getElementById(target);
@@ -3292,7 +3300,14 @@ export default function App() {
   };
   const goToStudioStep=(step:number)=>{
     if(step>0&&!checkQuoteForm("customer"))return;
-    setQuoteValidationMode(null);setStudioStep(step);
+    if(step>=4 && step>studioStep){
+      if(studioStep===3 && basketItems.length>0 && !editingItemId && (Number(widthCm)>0 || Number(heightCm)>0)){
+        if(!checkQuoteForm("current"))return;
+        addCurrentFacadeToBasket();
+      }
+      if(!checkQuoteForm("items"))return;
+    }
+    setQuoteValidationMode(null);setStudioStep(step);setStudioPreview(false);
     requestAnimationFrame(()=>{
       const panel=document.getElementById("studio-step-"+step);
       if(!panel)return;
@@ -3314,7 +3329,7 @@ export default function App() {
     else if (!Number.isFinite(Number(discountPercent)) || Number(discountPercent)<0 || Number(discountPercent)>60) problem = "İskonto %0–60 aralığında olmalıdır.";
     else if (targetShortfall) problem = "Hedef kâr değişti. Yeniden uygulayın veya birim fiyat moduna geçin.";
     else if (vatIncluded && !isValidQuoteVatRate(firmSettings.vatRate) && !isValidQuoteVatRate(quotes.find(q => q.id === editingQuoteId)?.vatRate)) problem = "KDV oranını fiyatlandırma ayarlarında doğrulayın.";
-    if (problem) { setStudioStep(2); showToast(problem, "warning"); return false; }
+    if (problem) { setStudioStep(5); if(invalidMaterialOverride)requestAnimationFrame(()=>{document.getElementById("studio-material-total")?.focus();});else if(!studioCostSummary.costValid)requestAnimationFrame(()=>{const details=document.getElementById("studio-cost-details") as HTMLDetailsElement|null;if(details){details.open=true;details.scrollIntoView({block:"center"});}}); showToast(problem, "warning"); return false; }
     return true;
   };
   const saveQuote = () => {
@@ -3427,18 +3442,18 @@ export default function App() {
     reader.readAsText(file);
   };
 
-  const loadQuoteIntoStudio = (q, confirmed = false) => {
+  const loadQuoteIntoStudio = (q, confirmed = false, startStep = 0) => {
     if (!confirmed && (draftIsDirty || (draftAvailable && !draftResumeRef.current))) {
-      setConfirmDialog({ title: "Başka teklif düzenlensin mi?", message: "Mevcut kaydedilmemiş taslağın yerine seçili teklif açılacak.", confirmLabel: "Seçili teklifi aç", onConfirm: () => loadQuoteIntoStudio(q, true) });
+      setConfirmDialog({ title: "Başka teklif düzenlensin mi?", message: "Mevcut kaydedilmemiş taslağın yerine seçili teklif açılacak.", confirmLabel: "Seçili teklifi aç", onConfirm: () => loadQuoteIntoStudio(q, true, startStep) });
       return;
     }
     discardStoredDraft();
-    setStudioStep(0); setStudioPreview(false);
+    setStudioStep(startStep); setStudioPreview(false);
     setQuoteValidationMode(null);
     setEditingQuoteId(q.id);
     setSelectedArchiveCustomer(customers.find(c => customerNameKey(c.name) === customerNameKey(q.customerName)) || null);
     setStudioCustomerMode("select");setStudioCustomerQuery("");setStudioCustomerError("");
-    setSiteMode(false); setPriceMode("unit"); setProfitTier("retail"); setTargetProfit(0);
+    setSiteMode(false); setPriceMode("unit"); setProfitTier("retail"); setTargetProfit(0); setTargetProfitPct(30);
     setSiteCity(q.siteCity || firmSettings.cityTariffs?.[0]?.city || "Merkez");
     setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize ?? 2)); setWorkDays(Number(q.workDays ?? 1));
     setRefreshCostEstimate(false); setLaborKind(q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install"); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
@@ -4240,9 +4255,9 @@ export default function App() {
 
             {/* SEKME 1: TEKLİF & ISO CAD STÜDYOSU */}
             {memberTab === "studio" && (
-              <div className="max-w-[1440px] mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              <div className={"ml-studio-wizard max-w-[1440px] mx-auto px-3 sm:px-6 py-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start" + (studioPreview ? " has-preview" : "")}>
                 {/* SOL PANEL */}
-                <div id="quote-field-form" tabIndex={-1} className="lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
+                <div id="quote-field-form" tabIndex={-1} className="ml-studio-form lg:col-span-6 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                     <div>
                       <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
@@ -4256,17 +4271,16 @@ export default function App() {
                     </div>
                     <div className="ml-studio-header-actions">
                       <span className="px-2.5 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold">
-                        {effectiveItems.length} Cephe /{" "}
-                        {effectiveItems.reduce((total, item) => total + (Number.isFinite(Number(item?.quantity)) ? Number(item.quantity) : 0), 0)} Adet
+                        {studioStep+1} / 6
                       </span>
                       {!(draftAvailable && !draftResumeRef.current) && <button type="button" className="cf-ghost ml-new-quote" onClick={() => resetForNewQuote()}><Plus size={16} aria-hidden="true" /> Yeni teklif</button>}
                     </div>
                   </div>
 
-                  {draftAvailable && !draftResumeRef.current ? <div className="cf-draft-card"><div><strong>Bu cihazda eski taslak var</strong><p>Devam etmek için taslağı geri yükleyin veya yeni teklif açın.</p></div><button type="button" className="cf-primary" onClick={resumeSavedDraft}>Geri yükle</button><button type="button" className="cf-ghost" onClick={() => resetForNewQuote()}>Yeni teklif</button></div> : <div className="cf-draft-status" role="status">{draftStatus === "failed" ? "⚠ Taslak cihazda saklanamadı; teklifinizi kaydedin." : draftStatus === "saved" ? "✓ Taslak bu cihazda otomatik saklanıyor" : "Taslak değişiklik yaptığınızda otomatik saklanır."}
+                  {draftAvailable && !draftResumeRef.current ? <div className="cf-draft-card"><div><strong>Bu cihazda eski taslak var</strong><p>Devam etmek için taslağı geri yükleyin veya yeni teklif açın.</p></div><button type="button" className="cf-primary" onClick={resumeSavedDraft}>Geri yükle</button><button type="button" className="cf-ghost" onClick={() => resetForNewQuote()}>Yeni teklif</button></div> : <div className="cf-draft-status" role="status">{draftStatus === "failed" ? "⚠ Taslak cihazda saklanamadı; teklifinizi kaydedin." : draftStatus === "saved" ? "✓ Taslak kaydedildi" : ""}
                     {editingQuoteId && <button type="button" className="cf-text-link" onClick={() => setRevisionDialog(quotes.find(q => q.id === editingQuoteId))}>Revizyon geçmişi</button>}</div>}
-                  <nav className="ml-steps" aria-label="Teklif adımları">{["Müşteri ve proje","Sistem ve ölçü","Fiyat ve teklif"].map((label, step) => <button type="button" key={label} aria-current={studioStep === step ? "step" : undefined} onClick={() => goToStudioStep(step)}><span>{step + 1}</span>{label}</button>)}</nav>
-                  <section id="studio-step-0" tabIndex={-1} className="ml-studio-step" aria-label="Müşteri ve proje" hidden={studioStep !== 0}>
+                  <nav className="ml-steps ml-wizard-steps" aria-label="Teklif adımları">{["Müşteri","Proje","Özellikler","Ölçüler","Çizim","Fiyat ve teklif"].map((label, step) => <button type="button" key={label} aria-current={studioStep === step ? "step" : undefined} disabled={step > studioStep + 1} onClick={() => goToStudioStep(step)}><span>{step + 1}</span>{label}</button>)}</nav>
+                  <section id="studio-step-0" tabIndex={-1} className="ml-studio-step" aria-label="Müşteri" hidden={studioStep !== 0}>
                   <section className="ml-studio-choice" aria-label="Müşteri seçimi">
                     <h3>Müşteri seç veya kaydet</h3>
                     {studioSelectedCustomer || editingQuoteId ? <div className="ml-studio-selected">
@@ -4304,7 +4318,13 @@ export default function App() {
                       {!studioSelectedCustomer&&!editingQuoteId&&<div className="sm:col-span-3">{studioCustomerError&&<p role="alert" className="ml-field-error">{studioCustomerError}</p>}<button className="cf-primary w-full" type="button" onClick={createStudioCustomer}>Müşteriyi kaydet ve seç</button></div>}
                     </div>}
                   </section>
-                  {/* Sipariş Kodu & Proje Adı */}
+                  </section>
+                  <section id="studio-step-1" tabIndex={-1} className="ml-studio-step" aria-label="Proje" hidden={studioStep !== 1}>
+                  <h3 className="ml-wizard-title">{editingQuoteId?"Proje bilgileri":"Yeni proje"}</h3>
+                  {!editingQuoteId && studioSelectedCustomer && (() => {
+                    const projects = quotes.filter(q => customerNameKey(q.customerName) === customerNameKey(studioSelectedCustomer.name) && (!q.customerPhone || !studioSelectedCustomer.phone || persistPhone(q.customerPhone) === persistPhone(studioSelectedCustomer.phone)));
+                    return projects.length>0 && <details className="ml-disclosure"><summary>Kayıtlı proje seç ({projects.length})</summary><div className="ml-studio-customer-results">{projects.map(q=><button type="button" key={q.id} onClick={()=>loadQuoteIntoStudio(q,false,1)}><strong>{q.projectTitle || q.orderCode}</strong><small>{q.orderCode} · {QUOTE_STATUS_LABELS[q.status] || q.status}</small></button>)}</div></details>;
+                  })()}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label htmlFor="quote-field-orderCode" className="block text-[11px] text-slate-400 mb-1">Sipariş Kodu *</label>
@@ -4329,8 +4349,11 @@ export default function App() {
                     </div>
                   </div>
 
+
+                  <IOSSwitch checked={vatIncluded} onChange={setVatIncluded} label={`Proje tutarına KDV ekle (%${studioVatRate})`} />
                   </section>
-                  <section id="studio-step-1" tabIndex={-1} className="ml-studio-step" aria-label="Sistem ve ölçü" hidden={studioStep !== 1}>
+                  <section id="studio-step-2" tabIndex={-1} className="ml-studio-step" aria-label="Özellikler" hidden={studioStep !== 2}>
+                    <h3 className="ml-wizard-title">Sistem özellikleri</h3>
                   {/* Cam Balkon Kategori Hapları */}
                   <div className="flex flex-wrap gap-1.5">
                     {SYSTEM_CATEGORIES.map((cat) => (
@@ -4353,32 +4376,7 @@ export default function App() {
                     ))}
                   </div>
 
-                  {/* CEPHE / SİSTEM & ÖLÇÜ TANIMLA */}
-                  <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-amber-400">
-                        CEPHE / SİSTEM &amp; ÖLÇÜ TANIMLA
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        Tahmini malzeme (fire dahil):{" "}
-                        <strong className="text-slate-200">
-                          {(() => { const value = estimateItemCostPerM2({seriesId: activeSeriesObj.id, glassType, glassColor, motorized}, SYSTEM_SERIES, estimateSettings.aluminumKgPrice, estimateSettings.glassPricePerM2) * (1 + workshopSettings.scrapRatePct / 100); return Number.isFinite(value) && value > 0 ? "₺" + value.toLocaleString("tr-TR", {maximumFractionDigits: 2}) + "/m²" : "Tarifeyi doğrulayın"; })()}
-                        </strong>
-                      </span>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Cephe / Bölüm Adı
-                        </label>
-                        <input
-                          type="text"
-                          aria-label="Cephe / Bölüm Adı" value={facadeName}
-                          onChange={(e) => setFacadeName(e.target.value)}
-                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
-                        />
-                      </div>
+                    <div className="grid grid-cols-1 gap-3">
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
                           Sistem / Profil Serisi
@@ -4397,7 +4395,75 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">Cam Tipi</label>
+                        <select
+                          aria-label="Cam Tipi" value={glassType}
+                          onChange={(e) => setGlassType(e.target.value)}
+                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
+                        >
+                          {GLASS_OPTIONS.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">Cam Rengi</label>
+                        <select
+                          aria-label="Cam Rengi" value={glassColor}
+                          onChange={(e) => setGlassColor(e.target.value)}
+                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
+                        >
+                          {GLASS_COLORS.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </select>
+                        {glassType.includes("+") && ["Şeffaf","Füme","Şeffaf+Füme","Füme+Şeffaf","Füme+Füme"].includes(glassColor) && <div className="grid grid-cols-2 gap-2 mt-2">{[0,1].map(index=>{
+                          const layers=glassColor.includes("+")?glassColor.split("+"):[glassColor,glassColor];
+                          return <label key={index} className="text-[11px] text-slate-400">{index+1}. cam rengi<select aria-label={`${index+1}. cam rengi`} className="block w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-800 px-2 text-xs text-white" value={layers[index]} onChange={e=>{const next=[...layers];next[index]=e.target.value;setGlassColor(next[0]==="Şeffaf"&&next[1]==="Şeffaf"?"Şeffaf":next.join("+"));}}><option>Şeffaf</option><option>Füme</option></select></label>;
+                        })}</div>}
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Alüminyum Profil Rengi
+                        </label>
+                        <select
+                          aria-label="Alüminyum Rengi" value={aluminumColor}
+                          onChange={(e) => setAluminumColor(e.target.value)}
+                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
+                        >
+                          {ALUMINUM_COLORS.map((col) => (
+                            <option key={col.id} value={col.id}>
+                              {col.id}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <IOSSwitch checked={motorized} onChange={setMotorized} label="Motorlu / Kumandalı Sistem" />
+
+                  </section>
+                  <section id="studio-step-3" tabIndex={-1} className="ml-studio-step" aria-label="Ölçüler" hidden={studioStep !== 3}>
+                  <h3 className="ml-wizard-title">Cephe ölçüleri</h3>
+                  <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+                      <div>
+                        <label className="block text-[11px] text-slate-400 mb-1">
+                          Cephe / Bölüm Adı
+                        </label>
+                        <input
+                          type="text"
+                          aria-label="Cephe / Bölüm Adı" value={facadeName}
+                          onChange={(e) => setFacadeName(e.target.value)}
+                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
+                        />
+                      </div>
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
                       <div>
                         <label htmlFor="quote-field-widthCm" className="block text-[11px] text-slate-400 mb-1">Genişlik (mm) *</label>
                         <NumericInput
@@ -4468,105 +4534,9 @@ export default function App() {
                       </div>
                     </div>
 
-                    {["giosafe-giyotin","alya-katlanir","slide-leon-surme"].includes(activeSeriesObj.id) && <section className="ml-measure-review" aria-label="Belge ölçü referansı">
-                      <strong>{referenceSeriesLabel(currentDraftItem)} · Belge örneği</strong>
-                      <details className="ml-measure-profiles"><summary>ⓘ Örnek ölçüler ve referans bilgisi</summary><p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500, 3500 × 2800, 2800 × 2301 (Füme+Şeffaf) ve 3127 × 2537 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için yedi Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p><p>Seçilmediğinde tahmin gösterilir; Gio-Safe uygun yapılandırmada Winnice örneklerine dayalıdır. Üretim onayı ayrıca gerekir.</p></details>
-                      {referenceMatch ? <label><input type="checkbox" checked={glassReferenceId === referenceMatch.id} onChange={e => setGlassReferenceId(e.target.checked ? referenceMatch.id : "")} /> {documentReferenceNote(currentDraftItem)} Aynı yapılandırmayı kontrol ettim; belge ölçülerini kullan.</label> : <p>Bu yapılandırma belge örneğiyle birebir eşleşmiyor. Aşağıdaki değerler doğrulanmamış tahmindir.</p>}
-                      <small>Üretim onayı ayrıca gerekir.</small>
-                    </section>}
-                    <GlassMeasurementGuide items={[currentDraftItem]} allowanceMm={workshopSettings.cutAllowanceMm} />
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Cam Tipi</label>
-                        <select
-                          aria-label="Cam Tipi" value={glassType}
-                          onChange={(e) => setGlassType(e.target.value)}
-                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
-                        >
-                          {GLASS_OPTIONS.map((g) => (
-                            <option key={g.id} value={g.id}>
-                              {g.label}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">Cam Rengi</label>
-                        <select
-                          aria-label="Cam Rengi" value={glassColor}
-                          onChange={(e) => setGlassColor(e.target.value)}
-                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
-                        >
-                          {GLASS_COLORS.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.label}
-                            </option>
-                          ))}
-                        </select>
-                        {glassType.includes("+") && ["Şeffaf","Füme","Şeffaf+Füme","Füme+Şeffaf","Füme+Füme"].includes(glassColor) && <div className="grid grid-cols-2 gap-2 mt-2">{[0,1].map(index=>{
-                          const layers=glassColor.includes("+")?glassColor.split("+"):[glassColor,glassColor];
-                          return <label key={index} className="text-[11px] text-slate-400">{index+1}. cam rengi<select aria-label={`${index+1}. cam rengi`} className="block w-full min-h-[44px] rounded-lg bg-slate-900 border border-slate-800 px-2 text-xs text-white" value={layers[index]} onChange={e=>{const next=[...layers];next[index]=e.target.value;setGlassColor(next[0]==="Şeffaf"&&next[1]==="Şeffaf"?"Şeffaf":next.join("+"));}}><option>Şeffaf</option><option>Füme</option></select></label>;
-                        })}<p className="col-span-2 text-[10px] text-slate-400">Sıra siparişe aynen aktarılır. Yalnızca seçili örnek kalınlık / sıra için belge referansı açılır.</p></div>}
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-400 mb-1">
-                          Alüminyum Profil Rengi
-                        </label>
-                        <select
-                          aria-label="Alüminyum Rengi" value={aluminumColor}
-                          onChange={(e) => setAluminumColor(e.target.value)}
-                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-white"
-                        >
-                          {ALUMINUM_COLORS.map((col) => (
-                            <option key={col.id} value={col.id}>
-                              {col.id}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
-                      <div>
-                        <label htmlFor="quote-field-unitPrice" className="block text-[11px] text-slate-400 mb-1">
-                          m² Satış Birim Fiyatı (₺) *
-                        </label>
-                        <NumericInput
-                          {...quoteFieldProps("unitPrice", true)}
-                          min="0" step="0.01"
-                          value={customUnitPrice}
-                          live fallback={null}
-                          onChange={setCustomUnitPrice}
-                          className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-bold text-white"
-                        />
-                        {quoteFieldError("unitPrice")}
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {(["dealer", "knockdown", "retail"] as ProfitTier[]).map((tier) => (
-                            <button key={tier} type="button" onClick={() => {
-                              applyStudioTier(tier);
-                            }} className={`rounded-lg px-2 py-1 text-[10px] font-bold border ${profitTier === tier ? "bg-amber-500 text-slate-950 border-amber-400" : "bg-slate-950 text-slate-300 border-slate-700"}`}>
-                              {tier === "dealer" ? "Bayi" : tier === "knockdown" ? "Demonte" : "Perakende"} %{profitPctForTier(workshopSettings, tier)}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div className="pt-4">
-                        <IOSSwitch
-                          checked={motorized}
-                          onChange={setMotorized}
-                          label="Motorlu / Kumandalı Sistem"
-                          sublabel="Çizimde üst motor kutusu & zincir tahrik gösterilir"
-                        />
-                      </div>
-                    </div>
-
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                       <span className="text-xs text-slate-300">
-                        Bu Kalem: <strong>{currentDraftItem.areaM2.toFixed(2)} m²</strong> ={" "}
-                        <strong className="text-amber-400">
-                          ₺{currentDraftItem.total.toLocaleString("tr-TR")}
-                        </strong>
+                        Bu ölçü: <strong>{currentDraftItem.areaM2.toFixed(2)} m²</strong>
                       </span>
                       <button
                         type="button"
@@ -4574,7 +4544,7 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-amber-300 transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
-                        {editingItemId ? "Düzenlenen Kalemi Güncelle" : "Cephe / Sistem Sepete Ekle"}
+                        {editingItemId ? "Ölçüyü güncelle" : "Ölçü ekle"}
                       </button>
                     </div>
                   </div>
@@ -4583,11 +4553,10 @@ export default function App() {
                   {basketItems.length > 0 && (
                     <div className="bg-slate-950/80 border border-amber-500/30 rounded-2xl p-3.5 space-y-2">
                       <div className="text-[11px] font-bold text-amber-400 uppercase">
-                        Teklif Sepetindeki Cepheler ({basketItems.length} Kalem)
-                      </div><p className="text-xs text-slate-300">{editingItemId ? "Düzenlenen kalemin değişiklikleri toplam ve PDF’ye anında yansır." : "Yeni cepheyi teklif toplamına dahil etmek için sepete ekleyin."}</p>
+                        Ölçü listesi ({basketItems.length})
+                      </div>
                       {effectiveItems.map((it, idx) => {
                         const rowM2 = (it.widthCm * it.heightCm * it.quantity) / 10000;
-                        const rowTotal = Math.round(rowM2 * it.unitPrice);
                         return (
                           <div
                             key={it.id}
@@ -4605,9 +4574,7 @@ export default function App() {
                               </div>
                             </div>
                             <div className="flex items-center gap-3">
-                              <span className="font-bold text-amber-400">
-                                ₺{rowTotal.toLocaleString("tr-TR")}
-                              </span>
+
                               <button type="button" data-quote-row-edit onClick={() => { if (editingItemId && editingItemId !== it.id) setBasketItems(prev => prev.map(row => row.id === editingItemId ? { ...currentDraftItem, id: row.id } : row)); setEditingItemId(it.id); setFacadeName(it.facadeName); setSelectedCategory(SYSTEM_SERIES.find(series => series.id === it.seriesId)?.category || selectedCategory); setSelectedSeriesId(it.seriesId); setWidthCm(it.widthCm); setHeightCm(it.heightCm); setPanels(it.panels); setAngleDeg(it.angleDeg||0); setQuantity(it.quantity); setGlassType(it.glassType); setGlassColor(it.glassColor); setAluminumColor(it.aluminumColor); setMotorized(!!it.motorized); setCustomUnitPrice(it.unitPrice); setGlassReferenceId(it.glassReferenceId || ""); setOpeningDirection(normalizeOpeningDirection(it.mechType, it.openingDirection)); }} className="text-sky-300 hover:text-white p-1">Düzenle</button>
                               <button
                                 type="button"
@@ -4630,40 +4597,62 @@ export default function App() {
                   )}
 
                   </section>
-                  <section id="studio-step-2" tabIndex={-1} className="ml-studio-step" aria-label="Fiyat ve teklif" hidden={studioStep !== 2}>
+
+                  <section id="studio-step-4" tabIndex={-1} className="ml-studio-step" aria-label="Çizim" hidden={studioStep !== 4}>
+                    <h3 className="ml-wizard-title">Çizim ve düzenle</h3>
+                    <GlassMeasurementGuide items={effectiveItems} allowanceMm={workshopSettings.cutAllowanceMm} />
+                    {(!basketItems.length||editingItemId) && ["giosafe-giyotin","alya-katlanir","slide-leon-surme"].includes(activeSeriesObj.id) && <details className="ml-disclosure ml-measure-review" aria-label="Belge ölçü referansı">
+                      <summary>Belge referansı (isteğe bağlı)</summary>
+                      <details className="ml-measure-profiles"><summary>ⓘ Örnek ölçüler ve referans bilgisi</summary><p>3000 × 2500, 3250 × 2200, 2800 × 2300 mm; {activeSeriesObj.id==="alya-katlanir"?"5 cam, 4+22+4, sola toplanır":activeSeriesObj.id==="slide-leon-surme"?"3 cam, 4+12+4, çift yönlü kayar":"3 cam, 4+12+4, yukarı açılır; ayrıca 3250 × 2500, 3500 × 2800, 2800 × 2301 (Füme+Şeffaf) ve 3127 × 2537 mm"}; Şeffaf+Füme, Antrasit Gri, düz cephe. Gio-Safe için yedi Winnice örneğine göre ön hesap vardır; farklı ebatlarda gerçek kesim teyidi gerekir. Slide Leon fiyat ve maliyet başlangıç değerleri test örneğinden türetilmiş tahmindir.</p><p>Seçilmediğinde tahmin gösterilir; Gio-Safe uygun yapılandırmada Winnice örneklerine dayalıdır. Üretim onayı ayrıca gerekir.</p></details>
+                      {referenceMatch ? <label><input type="checkbox" checked={glassReferenceId === referenceMatch.id} onChange={e => setGlassReferenceId(e.target.checked ? referenceMatch.id : "")} /> {documentReferenceNote(currentDraftItem)} Aynı yapılandırmayı kontrol ettim; belge ölçülerini kullan.</label> : <small>Belge eşleşmesi yok.</small>}
+
+                    </details>}
+
+
+                  </section>
+                  <section id="studio-step-5" tabIndex={-1} className="ml-studio-step" aria-label="Fiyat ve teklif" hidden={studioStep !== 5}>
                   <section className="ml-studio-choice" aria-label="Satış fiyatı ve kâr seçimi">
                     <h3>Satış fiyatı ve kâr</h3>
-                    <div className="ml-studio-options">
-                      <button type="button" aria-pressed={priceMode==="unit"} onClick={()=>setPriceMode("unit")}>Birim fiyat / Kâr (%)</button>
+                    <div className="ml-studio-options ml-studio-price-modes">
+                      <button type="button" aria-pressed={priceMode==="unit"} onClick={()=>setPriceMode("unit")}>Birim fiyat</button>
+                      <button type="button" aria-pressed={priceMode==="percent"} onClick={()=>setPriceMode("percent")}>Kâr oranı (%)</button>
                       <button type="button" aria-pressed={priceMode==="target"} onClick={()=>setPriceMode("target")}>Hedef kâr (₺)</button>
                     </div>
                     {priceMode==="unit"?<>
                       {effectiveItems.map(item=><label key={item.id} className="block text-xs">{effectiveItems.length>1?`${item.facadeName} · `:""}m² satış fiyatı (₺)
-                        <NumericInput aria-label={effectiveItems.length>1?`${item.facadeName} m² satış fiyatı (₺)`:"m² satış fiyatı (₺)"} min="0" step="0.01" value={item.id===editingItemId||!basketItems.length?customUnitPrice:item.unitPrice} aria-invalid={quoteItemFieldErrors(item).some(err=>err.field==="unitPrice")} live fallback={null} onChange={v=>setStudioItemPrice(item.id,v)} className="block w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-bold text-white"/>
+                        <NumericInput {...(item.id===editingItemId||!basketItems.length?quoteFieldProps("unitPrice",true):{id:`quote-price-${item.id}`})} aria-label={effectiveItems.length>1?`${item.facadeName} m² satış fiyatı (₺)`:"m² satış fiyatı (₺)"} min="0" step="0.01" value={item.id===editingItemId||!basketItems.length?customUnitPrice:item.unitPrice} aria-invalid={quoteItemFieldErrors(item).some(err=>err.field==="unitPrice")} live fallback={null} onChange={v=>setStudioItemPrice(item.id,v)} className="block w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-bold text-white"/>
+                        {(item.id===editingItemId||!basketItems.length)&&quoteFieldError("unitPrice")}
                       </label>)}
-                      {(!basketItems.length||editingItemId)&&<div><small>Aktif cephe için satış tarifesi</small><div className="ml-studio-options ml-studio-tiers">{(["dealer","knockdown","retail"] as ProfitTier[]).map(tier=><button type="button" key={tier} onClick={()=>applyStudioTier(tier)} aria-pressed={profitTier===tier}>{tier==="dealer"?"Bayi":tier==="knockdown"?"Demonte":"Perakende"} %{profitPctForTier(workshopSettings,tier)}</button>)}</div></div>}
+                      <div><small>Satış tarifesi</small><div className="ml-studio-options ml-studio-tiers">{(["dealer","knockdown","retail"] as ProfitTier[]).map(tier=><button type="button" key={tier} onClick={()=>applyStudioTier(tier)} aria-pressed={profitTier===tier}>{tier==="dealer"?"Bayi":tier==="knockdown"?"Demonte":"Perakende"} %{profitPctForTier(workshopSettings,tier)}</button>)}</div></div>
                     </>:<>
-                      <label className="block text-xs">Hedef tahmini kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="block w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"/></label>
+                      {priceMode==="percent"?<label className="block text-xs">Hedef kâr oranı (%) <NumericInput min="0" value={targetProfitPct} onChange={setTargetProfitPct} live className="block w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"/></label>:<label className="block text-xs">Hedef tahmini kâr ₺ <NumericInput min="0" value={targetProfit} onChange={setTargetProfit} live className="block w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white"/></label>}
                       <button type="button" onClick={applyTargetProfit} className="cf-primary w-full">Hedefi Fiyata Uygula</button>
                       {targetShortfall&&<p role="alert" className="ml-field-error">Hedefe ulaşılmadı; fiyatı yeniden uygulayın veya birim fiyat moduna geçin.</p>}
-                      <details className="ml-disclosure"><summary>ⓘ Hedef kâr nasıl hesaplanır?</summary><p>Hedef, tahmini toplam maliyet üzerinden iskonto sonrası ve KDV hariç uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p></details>
+                      <details className="ml-disclosure"><summary>ⓘ Hedef kâr nasıl hesaplanır?</summary><p>Hedef oran maliyet üzerinden hesaplanır; iskonto sonrası ve KDV hariç hedefe uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p></details>
                     </>}
+                    <div className="ml-studio-material-entry">
+                      <label className="block text-xs">Malzeme maliyeti (₺) <span className="ml-cost-source">{studioCostSummary.materialOverride!==null&&!invalidMaterialOverride?"Girilen / aktarılan":"Eski tahmini tarife"}</span>
+                        <NumericInput id="studio-material-total" aria-label="Doğrulanmış malzeme toplamı, fire dahil (₺)" value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder={studioCostSummary.costValid?formatMoney(studioCostSummary.material):"Gerçek malzeme toplamı"} aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
+                      </label>
+                      <small>KDV hariç, fire dahil · gerçek toplamı biliyorsanız girin.</small>
+                      {materialCostOverride!==null&&<button type="button" className="cf-ghost" onClick={()=>{setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Tahmini maliyete dön</button>}
+                      {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
+                    </div>
+                    {studioStep===5&&<GioSafeCostCalculator items={effectiveItems} workshop={workshopSettings} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
                     <div className="ml-studio-price-metrics" aria-label="Teklif kâr tahmini">
                       <div><small>Satış (KDV hariç)</small><strong>{formatMoney(studioCostSummary.netSales)}</strong></div>
                       <div><small>Toplam maliyet (tahmini)</small><strong>{studioCostSummary.costValid?formatMoney(studioCostSummary.totalCost):"Hesaplanamadı"}</strong></div>
                       <div><small>Tahmini kâr</small><strong>{studioCostSummary.costValid?formatMoney(studioCostSummary.profit):"Hesaplanamadı"}</strong></div>
-                      <div><small>Kâr oranı / Kâr marjı</small><strong>{studioCostSummary.costValid&&studioCostSummary.totalCost>0?`%${(studioCostSummary.profit/studioCostSummary.totalCost*100).toLocaleString("tr-TR",{maximumFractionDigits:1,minimumFractionDigits:1})}`:"—"} / {Number.isFinite(studioCostSummary.marginPct)?`%${studioCostSummary.marginPct.toLocaleString("tr-TR",{maximumFractionDigits:1,minimumFractionDigits:1})}`:"—"}</strong></div>
-                    </div><small>Kâr ve maliyet KDV hariç, yalnızca firma içi.</small>
+                      <div><small>Kâr oranı (maliyete göre)</small><strong>{studioCostSummary.costValid&&studioCostSummary.totalCost>0?`%${(studioCostSummary.profit/studioCostSummary.totalCost*100).toLocaleString("tr-TR",{maximumFractionDigits:1,minimumFractionDigits:1})}`:"—"}</strong></div>
+                      <div><small>Kâr marjı (satışa göre)</small><strong>{Number.isFinite(studioCostSummary.marginPct)?`%${studioCostSummary.marginPct.toLocaleString("tr-TR",{maximumFractionDigits:1,minimumFractionDigits:1})}`:"—"}</strong></div>
+                      <div><small>Toplam alan</small><strong>{financialSummary.totalArea.toLocaleString("tr-TR",{maximumFractionDigits:2})} m²</strong></div>
+                    </div><small>Kâr ve maliyet · KDV hariç</small>
                   </section>
-                  <details className="ml-disclosure"><summary>İç maliyet, ekip ve kâr analizi</summary>
+                  <details id="studio-cost-details" className="ml-disclosure"><summary>İç maliyet, ekip ve kâr analizi</summary>
                   <div className="bg-slate-900 border border-amber-500/25 rounded-2xl p-4 space-y-3"><div className="flex items-center justify-between"><h3 className="text-sm font-extrabold text-amber-400">Şantiye ve işçilik</h3><button onClick={()=>setSiteMode(!siteMode)} aria-pressed={siteMode} type="button" className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-sky-300">{siteMode?"Şantiye Hızlı Mod: Açık":"Standart Görünüm / Şantiye Hızlı Mod"}</button></div><label className="block text-xs text-slate-300">İşçilik türü<select className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-3 py-2" value={laborKind} onChange={e=>setQuoteLaborKind(e.target.value as LaborKind)}><option value="install">Montajlı</option><option value="knockdown">Demonte / montajsız</option></select></label><div className="grid grid-cols-2 md:grid-cols-5 gap-2"><label className="text-[11px] text-slate-400">Montaj Şehri<select value={siteCity} onChange={e=>{setSiteCity(e.target.value);const c=(firmSettings.cityTariffs||[]).find(x=>x.city===e.target.value);if(c){setTravelCost(Number(c.travel)||0);if(c.unitPrice>0)setCustomUnitPrice(Number(c.unitPrice));}}} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white">{(firmSettings.cityTariffs||[]).map(c=><option key={c.city}>{c.city}</option>)}</select></label><label className="text-[11px] text-slate-400">Yol / Nakliye ₺<NumericInput min="0" value={travelCost} onChange={setTravelCost} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Eleman Sayısı<NumericInput min={laborKind==="knockdown"?0:1} step="1" value={teamSize} onChange={setTeamSize} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><label className="text-[11px] text-slate-400">Saha Süresi (Gün)<NumericInput min={laborKind==="knockdown"?0:1} value={workDays} onChange={setWorkDays} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-800 px-2 py-2 text-xs text-white"/></label><div className="text-[11px] text-slate-400">Hesaplanan işçilik <div className="mt-2 text-sm font-bold text-sky-300">{studioCostSummary.costValid ? "₺"+studioCostSummary.team.toLocaleString("tr-TR") : "Hesaplanamadı"}</div></div></div></div>
                   <section className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-2" aria-label="Maliyet varsayımı">
                     <h3 className="text-sm font-bold text-white">Malzeme maliyeti (KDV hariç)</h3>
                     {!siteMode && <p className="text-xs text-slate-400">Varsayılan model; seri, cam, motor, profil farkı ve fire için yaklaşık tarife kullanır. Gerçek alış fiyatı değildir. Seri baz tutarınız zaten bu kalemleri içeriyorsa, toplam malzeme tutarını elle girin.</p>}
-                    <label className="block text-xs text-slate-300">Doğrulanmış malzeme toplamı, fire dahil (₺) · isteğe bağlı
-                      <NumericInput value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder="Boş: otomatik tahmin" aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
-                    </label>
-                    {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
                     {laborKind === "knockdown" && workshopSettings.knockdownLaborPerM2 === 0 && workshopSettings.knockdownLaborPerMtul === 0 && <p className="text-xs text-amber-300" role="status">Demonte işçilik tarifesi sıfır. Atölye ayarlarından gerçek maliyeti doğrulayın.</p>}
                     <p className="text-xs text-slate-400">{laborKind === "knockdown" ? "Demonte atölye işçiliği ve varsa saha ekip gideri ayrı toplanır. Yol ayrıca eklenir." : "İşçilik: girilen ekip tutarı ile montaj tarifesinden yüksek olanı kullanılır; ikisi tekrar toplanmaz. Yol ayrıca eklenir."}</p>
                     {studioCostSummary.fromSavedEstimate ? <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-slate-400">Kayıtlı maliyet tahmini korunuyor.</span><button type="button" className="cf-ghost" onClick={() => setRefreshCostEstimate(true)}>Güncel tarifeyle hesapla</button></div> : <p className="text-xs text-slate-400">{editingQuoteId ? "Bu maliyet güncel girdilerden tahmin edilmektedir. Kaydettiğinizde teklif revizyonuna işlenir." : "Maliyet tahmini teklif kaydına işlenir; sonraki tarife değişiklikleri eski teklifi değiştirmez."}</p>}
@@ -4676,11 +4665,11 @@ export default function App() {
                     return <section className="bg-slate-900/80 border border-sky-500/20 rounded-2xl px-4 py-3 space-y-1.5" aria-label="Mali Özet">
                       <h3 className="text-xs font-extrabold text-sky-300">Mali Özet · Genel tahmin (KDV hariç)</h3>
                       <p className="text-[11px] text-slate-300">İşçilik ve yol toplamı: {studioCostSummary.costValid ? `₺${tl(yol)} + ₺${tl(ekip)} = ₺${tl(sahaToplam)}` : "Hesaplanamadı"}</p>
-                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: {studioCostSummary.costValid ? `₺${tl(malzeme)} (malzeme${studioCostSummary.materialOverride === null ? " + fire" : ", doğrulanmış toplam"}) + ₺${tl(sahaToplam)} (işçilik/yol) = ₺${tl(toplamIcMaliyet)}` : "Geçerli maliyet gerekli"}</p>
+                      <p className="text-[11px] text-slate-300">Toplam iç maliyet: {studioCostSummary.costValid ? `₺${tl(malzeme)} (malzeme${studioCostSummary.materialOverride === null ? " + fire" : ", girilen/aktarılan toplam"}) + ₺${tl(sahaToplam)} (işçilik/yol) = ₺${tl(toplamIcMaliyet)}` : "Geçerli maliyet gerekli"}</p>
                       <p className="text-[11px] text-slate-300">İskonto sonrası satış (KDV hariç): ₺{tl(satisTutari)}</p>
                       <p className="text-[11px] text-slate-300">Hesaplanan KDV: ₺{tl(hesaplananKdv)} • Müşteriye çıkan tutar: ₺{tl(musteriTutari)}</p>
                       <p className="text-[11px] font-bold text-slate-200">Tahmini kâr (KDV hariç): {studioCostSummary.costValid ? "₺"+tl(netKar) : "Hesaplanamadı"}</p>
-                      {!siteMode && referencePlan && <ReferenceMaterialPanel key={`${orderCode}:${JSON.stringify(effectiveItems.map(i=>[i.widthCm,i.heightCm,i.quantity,i.glassReferenceId]))}`} plan={referencePlan} firm={{companyName:firmSettings.companyName,companyPhone:firmSettings.phone,contactName:firmSettings.ownerName,companyAddress:firmSettings.address,logoUrl:firmSettings.logoUrl,brandColor:firmSettings.brandColor}} code={orderCode} workshop={workshopSettings} netSales={satisTutari} suggestedGlass={glassRate} suggestedAluminum={firmSettings.aluminumKgPrice} />}
+                      {!siteMode && referencePlan && <ReferenceMaterialPanel key={`${orderCode}:${JSON.stringify(effectiveItems.map(i=>[i.widthCm,i.heightCm,i.quantity,i.glassReferenceId]))}`} plan={referencePlan} firm={{companyName:firmSettings.companyName,companyPhone:firmSettings.phone,contactName:firmSettings.ownerName,companyAddress:firmSettings.address,logoUrl:firmSettings.logoUrl,brandColor:firmSettings.brandColor}} code={orderCode} workshop={workshopSettings} netSales={satisTutari} suggestedGlass={glassRate} suggestedAluminum={firmSettings.aluminumKgPrice} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme maliyeti teklife aktarıldı.");}} />}
                     </section>;
                   })()}
                   </details>
@@ -4692,11 +4681,7 @@ export default function App() {
                         onChange={setShowValidity}
                         label="Teklif Geçerlilik Süresi Yazsın"
                       />
-                      <IOSSwitch
-                        checked={vatIncluded}
-                        onChange={setVatIncluded}
-                        label={`KDV Dahil Hesapla (%${studioVatRate})`}
-                      />
+
                     </div>
 
                     {showValidity && (
@@ -4729,7 +4714,7 @@ export default function App() {
                           onChange={(e) => setQuoteTerms(e.target.value)}
                           className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
                         />
-                        <p className="text-[10px] text-slate-400">PDF'deki KDV bilgisi üstteki KDV seçeneğinden otomatik yazılır. Ayrı KDV satırları tekrarlanmaz; diğer şartlar aynen korunur.</p>
+
                         {/(?:KDV\s*(?:DAH[İI]L|HAR[İI]Ç))/iu.test(normalizeQuoteTerms(quoteTerms)) && <p role="status" className="text-xs text-amber-300">Şart metninde ayrıca KDV ifadesi bulunuyor. Satış toplamıyla çelişmediğini kontrol edin.</p>}
                       </div>
                       <div>
@@ -4750,7 +4735,7 @@ export default function App() {
 
                   </section>
                   {/* FİNANSAL ÖZET & KAYDET / ONAYLA BUTONLARI */}
-                  <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 grid grid-cols-3 gap-3">
+                  {studioStep===5 && <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 grid grid-cols-3 gap-3">
                     <div>
                       <div className="text-[10px] text-slate-400">Toplam Alan</div>
                       <div className="text-sm font-extrabold text-white">
@@ -4769,7 +4754,7 @@ export default function App() {
                         ₺{financialSummary.grandTotal.toLocaleString("tr-TR")}
                       </div>
                     </div>
-                  </div>
+                  </div>}
 
                   {quoteIssues.length > 0 && <div className="ml-validation-summary" role="alert">
                     <strong>{quoteIssues.length} alanı kontrol edin</strong>
@@ -4777,10 +4762,10 @@ export default function App() {
                     <ul>{quoteIssues.map((issue, index) => <li key={index}><button type="button" onClick={() => focusQuoteIssue(issue.target)}>{issue.message}</button></li>)}</ul>
                   </div>}
 
-                  <div className="ml-step-actions">
+                  <div className="ml-step-actions ml-wizard-actions">
                     {studioStep > 0 && <button type="button" className="cf-ghost" onClick={() => goToStudioStep(studioStep-1)}>Geri</button>}
-                    <button type="button" className="cf-ghost ml-preview-toggle" aria-expanded={studioPreview} aria-controls="studio-live-preview" onClick={() => setStudioPreview(v => !v)}>{studioPreview ? "Önizlemeyi gizle" : "Çizimi gör"}</button>
-                    {studioStep < 2 ? <button type="button" className="cf-primary ml-step-next" onClick={() => goToStudioStep(studioStep+1)}>{studioStep===0?"Ölçülere geç":"Fiyata geç"}</button> : <button type="button" className="cf-primary ml-step-next" onClick={saveQuote}><CheckCircle2 className="w-4 h-4" /> Teklifi Kaydet</button>}
+                    {studioStep===5&&<><button type="button" className="cf-ghost" aria-expanded={studioPreview} aria-controls="studio-live-preview" onClick={() => setStudioPreview(v => !v)}>{studioPreview?"Önizlemeyi gizle":"Teklifi gör"}</button><button type="button" className="cf-ghost" onClick={openCurrentInPdf}>PDF oluştur</button></>}
+                    {studioStep < 5 ? <button type="button" className="cf-primary ml-step-next" onClick={() => goToStudioStep(studioStep+1)}>İleri</button> : <button type="button" className="cf-primary ml-step-next" onClick={saveQuote}><CheckCircle2 className="w-4 h-4" /> Teklifi Kaydet</button>}
                   </div>
                 </div>
 
@@ -5351,14 +5336,14 @@ export default function App() {
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
-                          Cam m² Fiyatı (₺)
+                          8 mm baz cam m² fiyatı (₺)
                         </label>
                         <ValidatedNumberInput
-                          label="Cam m² Fiyatı (₺)" min={0.01} value={firmSettings.glassPricePerM2 ?? 850}
+                          label="8 mm baz cam m² fiyatı (₺)" min={0.01} value={firmSettings.glassPricePerM2 ?? 850}
                           onChange={(value) => setFirmSettings((prev) => ({ ...prev, glassPricePerM2: value }))}
                           className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white"
                         />
-                        <p className="text-[10px] text-slate-500 mt-1">850 ₺ referansı mevcut tahmini maliyetleri korur; fark iç maliyete yansır.</p>
+                        <p className="text-[10px] text-slate-500 mt-1">Diğer cam tipleri bu baz tarife üzerinden tahmin edilir.</p>
                       </div>
                       <div>
                         <label className="block text-[11px] text-slate-400 mb-1">
@@ -6056,7 +6041,6 @@ export default function App() {
           </div>
 
           <div className="print-modal-actions no-print">
-            <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-xs font-extrabold"><MessageCircle className="w-4 h-4" /> WhatsApp’ta alıcı seç</a>
             {!preparedPdf && <button
               type="button"
               onClick={() => void exportQuotePdfNow()}
