@@ -8,7 +8,7 @@ import {
   type CustomerLike, type FinanceAccount, type FinanceBill, type FinanceCashCount, type FinanceCheque, type FinanceEntry, type FinanceExtras, type FinanceParty, type JobLike, type PartyKind,
 } from "./model";
 import { Empty, Field, Segmented, Sheet, MoneyAmountInput, formatMoneyEntry, parseMoneyEntry, dateTR, parseAmount, relativeDue, tl } from "./ui";
-import { exportCsv, exportExcel, openTablePdf } from "./exports";
+import { exportCsv, exportExcel, openTablePdf, printCompanyFields } from "./exports";
 import { ExportMenu, type ExportCompany } from "./ExportMenu";
 import type { MoneyIntent, MoneyExtra } from "./MoneyDialog";
 
@@ -211,7 +211,7 @@ function PartyStatementSheet({ party, bills, entries, company, today, onClose, o
   return (
     <Sheet wide onClose={onClose} title={party.name + " — cari ekstre"} subtitle="Alışlar borcunuzu artırır, ödemeler azaltır. Pozitif bakiye tedarikçiye borcunuzdur."
       footer={<div className="fx-foot-row is-wrap">
-        <button type="button" className="fx-btn is-ghost" onClick={() => openTablePdf("cari-ekstre-" + party.name, { title: "Cari hesap ekstresi", subtitle: party.name + " • " + period, companyName: company.name, companyLine: company.line, header: rows[0] as string[], rows: rows.slice(1), moneyCols: [3, 4, 5], summary })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
+        <button type="button" className="fx-btn is-ghost" onClick={() => openTablePdf("cari-ekstre-" + party.name, { title: "Cari hesap ekstresi", subtitle: party.name + " • " + period, ...printCompanyFields(company), header: rows[0] as string[], rows: rows.slice(1), moneyCols: [3, 4, 5], summary })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
         <button type="button" className="fx-btn is-ghost" onClick={() => exportExcel("cari-ekstre-" + party.name, [{ name: "Ekstre", rows, moneyCols: [3, 4, 5] }])}><FileSpreadsheet className="w-4 h-4" /> Excel</button>
         <button type="button" className="fx-btn is-ghost" onClick={() => exportCsv("cari-ekstre-" + party.name, rows)}><FileText className="w-4 h-4" /> CSV</button>
         <button type="button" className="fx-btn is-primary is-out" onClick={onPay}><ArrowUpRight className="w-4 h-4" /> Ödeme yap</button></div>}>

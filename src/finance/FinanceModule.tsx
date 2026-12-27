@@ -8,7 +8,7 @@ import {
   type AccountType, type CustomerLike, type DueItem, type FinanceAccount, type FinanceEntry, type FinanceExtras, type FinanceInstallment, type FinanceRecurring, type FinanceTransfer, type JobLike, type JobStatus,
 } from "./model";
 import { Empty, Field, Progress, Segmented, Sheet, dateTR, parseAmount, parseMoneyEntry, MoneyAmountInput, relativeDue, tl } from "./ui";
-import { exportCsv, exportExcel, openHtml, openStatement, receiptHtml } from "./exports";
+import { exportCsv, exportExcel, openHtml, openStatement, receiptHtml, printCompanyFields, type PrintCompany } from "./exports";
 import { ComparisonBars } from "../components/ComparisonBars";
 import { ExportMenu } from "./ExportMenu";
 import { CashCountSection, ChequesPane, DataExportCard, ImportCard, PartiesPane, PayrollPane, PeriodLockCard } from "./Advanced";
@@ -24,7 +24,7 @@ const softDelete = <T extends { isDeleted?: boolean; deletedAt?: string | null; 
 
 export type FinanceModuleProps = {
   entries: FinanceEntry[]; extras: FinanceExtras; glassDebt?: number; unknownGlassDebt?: number; jobs: JobLike[]; customers: CustomerLike[]; receivables: Receivables;
-  accounts: FinanceAccount[]; defaultAccountId: string; company: { name: string; line?: string };
+  accounts: FinanceAccount[]; defaultAccountId: string; company: PrintCompany;
   vatEnabled: boolean; defaultVatRate: number; today: string; receipts: ReceiptApi | null;
   onOpenMoney: (i: MoneyIntent) => void; onDeleteEntry: (e: FinanceEntry) => void; onSaveEntry: (e: FinanceEntry, extra?: MoneyExtra) => boolean | void;
   onUpdateExtras: (fn: (p: FinanceExtras) => FinanceExtras) => void;
@@ -361,7 +361,7 @@ function LedgerPane(props: FinanceModuleProps) {
     try { const url = await props.receipts.url(e.attachmentPath); if (win) win.location.href = url; else window.location.href = url; }
     catch { win?.close(); props.showToast("Belge açılamadı; bağlantınızı kontrol edin."); }
   };
-  const printReceipt = (e: FinanceEntry) => openHtml("makbuz-" + (e.documentNo || e.date), receiptHtml({ companyName: props.company.name, companyLine: props.company.line, documentNo: e.documentType === "makbuz" ? e.documentNo || "" : "", date: e.date, payer: displayCustomerName(e, customersById) || "—", amount: e.amount, method: methodLabel(e.paymentMethod), description: e.description || e.category || "", jobRef: e.quoteCode || "" }));
+  const printReceipt = (e: FinanceEntry) => openHtml("makbuz-" + (e.documentNo || e.date), receiptHtml({ ...printCompanyFields(props.company), documentNo: e.documentType === "makbuz" ? e.documentNo || "" : "", date: e.date, payer: displayCustomerName(e, customersById) || "—", amount: e.amount, method: methodLabel(e.paymentMethod), description: e.description || e.category || "", jobRef: e.quoteCode || "" }));
   const rows = () => [["Tarih", "Tür", "Müşteri / Kime", "Açıklama", "Kategori", "Ödeme şekli", "Hesap", "İş", "Giren", "Çıkan", "KDV oranı", "İçindeki KDV", "Vade", "Durum", "Belge"], ...list.map((e) => {
     const inc = isIncomingKind(String(e.kind));
     return [dateTR(e.date), KIND_LABELS[String(e.kind)] || e.kind, displayCustomerName(e, customersById), e.description || "", e.category || "", methodLabel(e.paymentMethod), accounts.find((a) => a.id === resolveAccountId(e, accounts, defaultAccountId))?.name || "", e.quoteCode || "", inc ? e.amount : "", inc ? "" : e.amount, e.vatRate == null ? "" : e.vatRate, e.vatRate == null ? "" : vatPart(e.amount, e.vatRate), e.dueDate ? dateTR(e.dueDate) : "", isRealized(e) ? "Gerçekleşti" : "Vadeli", docLabel(e.documentType, e.documentNo)];
@@ -726,7 +726,7 @@ function RecurringDialog({ item, accounts, defaultAccountId, today, onClose, onS
 
 // ------------------------------------------------------------------ Cari ekstre
 export function StatementSheet({ customerKey, jobs, entries, customers, receivables, company, today, onClose, onOpenMoney, onDeleteEntry, accounts }: {
-  customerKey: string; jobs: JobLike[]; entries: FinanceEntry[]; customers: CustomerLike[]; receivables: Receivables; company: { name: string; line?: string }; today: string; accounts: FinanceAccount[];
+  customerKey: string; jobs: JobLike[]; entries: FinanceEntry[]; customers: CustomerLike[]; receivables: Receivables; company: PrintCompany; today: string; accounts: FinanceAccount[];
   onClose: () => void; onOpenMoney: (i: MoneyIntent) => void; onDeleteEntry: (e: FinanceEntry) => void;
 }) {
   const [from, setFrom] = useState("");
@@ -742,7 +742,7 @@ export function StatementSheet({ customerKey, jobs, entries, customers, receivab
   return (
     <Sheet wide onClose={onClose} title={name + " — Cari hesap"} subtitle="Onaylı işler borç, ödemeler alacak olarak gösterilir. Giderler bu hesabı etkilemez."
       footer={<div className="fx-foot-row is-wrap">
-        <div className="fx-foot-actions"><button type="button" className="fx-btn is-ghost" onClick={() => openStatement({ companyName: company.name, companyLine: company.line, customerName: name, from, to, opening: st.opening, rows: st.rows, debit: st.debit, credit: st.credit, closing: st.closing, printedAt })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
+        <div className="fx-foot-actions"><button type="button" className="fx-btn is-ghost" onClick={() => openStatement({ ...printCompanyFields(company), customerName: name, from, to, opening: st.opening, rows: st.rows, debit: st.debit, credit: st.credit, closing: st.closing, printedAt })}><Printer className="w-4 h-4" /> PDF / Yazdır</button>
           <button type="button" className="fx-btn is-ghost" onClick={() => exportExcel("cari-ekstre-" + name, [{ name: "Ekstre", rows: excelRows }])}><FileSpreadsheet className="w-4 h-4" /> Excel</button></div>
         <button type="button" className="fx-btn is-primary is-in" onClick={() => onOpenMoney({ direction: "in", customerKey, quoteId: customerJobs.find((s) => !s.done)?.job.id })}><ArrowDownLeft className="w-4 h-4" /> Para Geldi</button></div>}>
       <div className="fx-stack">

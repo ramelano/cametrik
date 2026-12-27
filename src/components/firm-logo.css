@@ -45,7 +45,7 @@
 .firm-logo-document { width: 112px; max-width: 100%; height: 64px; font-size: 18px; }
 .firm-logo-document[data-artwork="false"] { width: 64px; }
 /* White documents keep consistent colors even when workplace UI is in dark mode. */
-.firm-logo-preview, .firm-logo-document { background: #e8eeeb; color: #315d52; }
+.firm-logo-preview, .firm-logo-document { background: var(--document-logo-bg,#e8eeeb); color: var(--document-logo-text,#315d52); }
 .firm-logo-sidebar { width: 40px; height: 40px; font-size: 13px; }
 @media screen and (max-width: 768px) {
   html .lg-root .member-brand > .firm-logo-header { width: 36px !important; height: 36px !important; }

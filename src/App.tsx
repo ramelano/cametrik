@@ -7,6 +7,8 @@ import RailTooltip from "./components/RailTooltip";
 import { FirmWatermark } from "./components/FirmWatermark";
 import FirmLogoUpload from "./components/FirmLogoUpload";
 import FirmLogo from "./components/FirmLogo";
+import DocumentAntet from "./components/DocumentAntet";
+import { documentCssVariables } from "./lib/document-style";
 import { ValidatedNumberInput } from "./components/ValidatedNumberInput";
 import type { LogoChoice } from "./lib/logo-background";
 import { linkedGlassFinanceEntries, glassPaymentAccountId, recordedGlassJobCosts } from "./lib/glass-finance";
@@ -2042,7 +2044,7 @@ export default function App() {
   const [quoteShareFailed,setQuoteShareFailed]=useState<File|null>(null);
   const quoteNativeShareAvailable=Boolean(preparedPdf && quoteShareFailed!==preparedPdf && canSharePreparedFile(typeof navigator==="undefined"?null:navigator,preparedPdf));
   const pdfGenerationRef = useRef(0);
-  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate]);
+  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate, firmSettings.brandColor]);
   const [editingCustomerId, setEditingCustomerId] = useState("");
   const [customerEditForm, setCustomerEditForm] = useState({ name: "", phone: "", address: "" });
 
@@ -2625,7 +2627,8 @@ export default function App() {
     navigateRoute({ viewMode: "member", overlay: "cutting" }, { cuttingQuote: quote });
   };
   const liveCuttingQuote = cuttingQuote ? quotes.find(q=>q.id===cuttingQuote.id && q.status==="approved") : null;
-  const manufacturingInputKey = (q, linked) => JSON.stringify([q,firmSettings.companyName,workshopSettings.cutAllowanceMm,linked,glassCommitContext.current]);
+  const manufacturingFirm = {companyName:firmSettings.companyName,companyPhone:formatPhoneDisplay(firmSettings.phone)||firmSettings.phone,contactName:firmSettings.ownerName,companyEmail:firmSettings.email,companyAddress:firmSettings.address,logoUrl:brandLogo,brandColor:firmSettings.brandColor};
+  const manufacturingInputKey = (q, linked) => JSON.stringify([q,manufacturingFirm,workshopSettings.cutAllowanceMm,linked,glassCommitContext.current]);
   const manufacturingContextRef=useRef("");
   manufacturingContextRef.current=liveCuttingQuote
     ? manufacturingInputKey({...liveCuttingQuote,deliveryDate:readQuoteDeliveryDate(liveCuttingQuote)},findLiveGlassOrderForQuote(glassOrders,liveCuttingQuote.id))
@@ -2661,11 +2664,11 @@ export default function App() {
     try {
       const [{renderManufacturingJpegPages,generateManufacturingPdf},{showGlassOrderPrintPreview,downloadPdfFile}] = await Promise.all([import("./lib/manufacturing-form"),import("./lib/glass-order-pdf")]);
       if (target) {
-        const pages=await renderManufacturingJpegPages(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder);
+        const pages=await renderManufacturingJpegPages(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder,manufacturingFirm);
         if(manufacturingContextRef.current!==cacheKey){if(!target.closed)target.close();showToast("Proje veya cam ölçüleri değişti; belgeyi yeniden hazırlayın.");return;}
         if (!target.closed) await showGlassOrderPrintPreview(target,pages,quote.orderCode,"İmalat formu");
       } else {
-        const file=await generateManufacturingPdf(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder);
+        const file=await generateManufacturingPdf(quote,firmSettings.companyName,workshopSettings.cutAllowanceMm,linkedGlassOrder,manufacturingFirm);
         if(manufacturingContextRef.current!==cacheKey){showToast("Proje veya cam ölçüleri değişti; belgeyi yeniden hazırlayın.");return;}
         setPreparedManufacturingPdf({key:cacheKey,file});
         try {downloadPdfFile(file);showToast("İmalat PDF indirme başlatıldı. Tarayıcınız engellerse İmalat PDF indir’e tekrar dokunun.");}
@@ -4948,6 +4951,8 @@ export default function App() {
                   companyPhone={firmSettings.phone || ""}
                   contactName={firmSettings.ownerName || ""}
                   logoUrl={brandLogo}
+                  brandColor={firmSettings.brandColor}
+                  companyAddress={firmSettings.address || ""}
                   customers={customers}
                   quotes={quotes.map((quote) => { const totals = quoteTotalsOf(quote); return { ...quote, salePrice: totals.grandTotal, saleExVat: totals.grandTotal - totals.vatAmount }; })}
                   prices={glassPrices}
@@ -5007,7 +5012,7 @@ export default function App() {
                   <h2 className="text-base font-bold text-white">{quoteStatusFilter === "all" ? "Tüm teklifler" : quoteStatusFilter === "approved" ? "Onaylanan işler" : "Onay bekleyen teklifler"} ({visibleQuoteList(memberTab).length})</h2>
                   <div className="flex flex-wrap items-center gap-2">
                     {quoteStatusFilter === "approved" && <select aria-label="Üretim aşaması" value={approvedStage} onChange={(e) => setApprovedStage(e.target.value)} className="rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"><option>Tümü</option>{PRODUCTION_STAGES.map(stage => <option key={stage}>{stage}</option>)}</select>}
-                    {hasFeature("data_export") && <ExportMenu company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} disabled={!visibleQuoteList(memberTab).length} build={() => quotesExportSpec(visibleQuoteList(memberTab), "formlar", "Filtrelenen teklifler")} />}
+                    {hasFeature("data_export") && <ExportMenu company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • "),owner:firmSettings.ownerName,logoUrl:brandLogo,brandColor:firmSettings.brandColor }} disabled={!visibleQuoteList(memberTab).length} build={() => quotesExportSpec(visibleQuoteList(memberTab), "formlar", "Filtrelenen teklifler")} />}
                   </div>
                 </div>
                 {!visibleQuoteList(memberTab).length ? <EmptyState icon={FileText} title="Bu görünümde teklif yok" text="Filtreleri değiştirin veya yeni teklif oluşturun." actionLabel="Yeni Teklif Oluştur" onAction={() => resetForNewQuote()} /> :
@@ -5068,7 +5073,7 @@ export default function App() {
                     </h2>
                   </div>
                   <button type="button" className="cf-primary" onClick={() => { setNewCustomerError(""); setNewCustomerOpen(v => !v); }}><Plus className="w-4 h-4" /> Yeni Müşteri</button>
-                  {hasFeature("data_export") && <ExportMenu company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} disabled={!visibleCustomers.length} build={() => customersExportSpec(visibleCustomers)} />}
+                  {hasFeature("data_export") && <ExportMenu company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • "),owner:firmSettings.ownerName,logoUrl:brandLogo,brandColor:firmSettings.brandColor }} disabled={!visibleCustomers.length} build={() => customersExportSpec(visibleCustomers)} />}
                   <div className="relative min-w-[240px]">
                     <Search className="absolute left-3 top-2.5 w-4 h-4 text-slate-500" />
                     <input aria-label="Müşteri ara" value={customerSearch} onChange={(e) => setCustomerSearch(e.target.value)} placeholder="Ad, telefon, adres veya ilçe ara" className="w-full rounded-xl bg-slate-950 border border-slate-700 py-2 pl-9 pr-3 text-xs text-white focus:border-amber-500 focus:outline-none" />
@@ -5192,7 +5197,7 @@ export default function App() {
               <FinanceModule
                 entries={allFinanceEntries} extras={{...financeExtras,installments:activeFinanceInstallments}} jobs={financeJobs} customers={financeCustomers} receivables={receivables} glassDebt={glassDebt} unknownGlassDebt={unknownGlassDebt}
                 accounts={financeAccounts} defaultAccountId={financeDefaultAccountId}
-                company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }}
+                company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • "),owner:firmSettings.ownerName,logoUrl:brandLogo,brandColor:firmSettings.brandColor }}
                 vatEnabled={Boolean(firmSettings.financeVatEnabled)} defaultVatRate={Number(firmSettings.financeDefaultVatRate ?? 20)} today={todayDate} receipts={financeReceipts}
                 onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} onSaveEntry={(entry, extra) => saveFinanceRecord(entry, extra)}
                 onUpdateExtras={updateFinanceExtras} onUpdateSettings={updateFinanceSettings} onOpenStatement={openFinanceStatement}
@@ -5679,14 +5684,14 @@ export default function App() {
       <Suspense fallback={<FinanceChunkFallback overlay />}>
       {financeCustomer && viewMode === "member" && (financeEnabled ? (
         <StatementSheet customerKey={String(financeCustomer.name || "").trim().toLocaleLowerCase("tr")} jobs={financeJobs} entries={allFinanceEntries} customers={financeCustomers} receivables={receivables} accounts={financeAccounts}
-          company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} today={todayDate}
+          company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • "),owner:firmSettings.ownerName,logoUrl:brandLogo,brandColor:firmSettings.brandColor }} today={todayDate}
           onClose={closeOverlay} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
       ) : (
         <div className="no-print fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3" onClick={closeOverlay}><div onClick={(event) => event.stopPropagation()} className="w-full max-w-lg"><FinanceLockedCard /></div></div>
       ))}
       {statementKey && viewMode === "member" && financeEnabled && (
         <StatementSheet customerKey={statementKey} jobs={financeJobs} entries={allFinanceEntries} customers={financeCustomers} receivables={receivables} accounts={financeAccounts}
-          company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • ") }} today={todayDate}
+          company={{ name: firmSettings.companyName || firmSettings.username, line: [firmSettings.phone, firmSettings.address].filter(Boolean).join(" • "),owner:firmSettings.ownerName,logoUrl:brandLogo,brandColor:firmSettings.brandColor }} today={todayDate}
           onClose={() => setStatementKey("")} onOpenMoney={(intent) => { if (intent.entry && isLinkedGlassEntry(intent.entry.id)) { showToast("Bu ödeme Cam Siparişi → Camcı Borç bölümünden yönetilir.", "warning"); return; } if(intent.entry?.chequeId){showToast("Çek/senet bağlı hareket, Çek / Senet ekranından yönetilir.","warning");return;} setMoneyIntent(intent); }} onDeleteEntry={deleteFinanceEntry} />
       )}
       {moneyIntent && viewMode === "member" && financeEnabled && (
@@ -5750,7 +5755,7 @@ export default function App() {
 
           <div className="print-scroll-body flex-1 overflow-y-auto py-6 px-3 flex justify-center">
             <A4PreviewFit>
-            <div id="a4-print-root" className="flex flex-col items-center gap-6">
+            <div id="a4-print-root" className="flex flex-col items-center gap-6" style={documentCssVariables(firmSettings.brandColor) as React.CSSProperties}>
               {pdfPages.map((page, pageIndex) => page.kind !== "cad" ? (
               <div key={pageIndex} data-quote-page={page.kind} className={`a4-sheet quote-soft-sheet relative w-[210mm] h-[288mm] bg-white text-slate-900 px-[11mm] py-[9mm] shadow-2xl flex flex-col gap-3 overflow-hidden ${pageIndex ? "a4-page-break" : ""}`}>
                 {pdfShowWatermark && (
@@ -5763,33 +5768,7 @@ export default function App() {
 
                 <div className="relative z-10 space-y-2.5 flex-none quote-document-flow" data-quote-flow>
                   {/* 1. ÜST ANTET */}
-                  <div className="quote-antet grid items-start gap-3 border-b-2 border-[#a5c9be] pb-2" style={{gridTemplateColumns:"minmax(0,1fr) minmax(180px,34%) minmax(0,1fr)"}}>
-                    <div className="text-[10.5px] leading-snug min-w-0 break-words">
-                      <div className="text-base font-black tracking-tight text-slate-950 uppercase">
-                        {pdfCompany.companyName}
-                      </div>
-                      <div className="font-bold text-slate-700">{pdfCompany.phone}</div>
-                      <div className="font-bold text-slate-700 uppercase">
-                        {pdfCompany.ownerName}
-                      </div>
-                      <div className="text-[9.5px] text-slate-500">{pdfCompany.address}</div>
-                    </div>
-
-                    <div className="quote-antet-center text-center pt-1">
-                      <div className="quote-antet-title text-lg font-black tracking-wider text-slate-900">
-                        {pdfOutputMode === "site" ? "ÜRETİM ÇIKTISI" : "TEKLİF FORMU"}
-                      </div>
-                      <div className="text-xs font-bold text-slate-600">{pdfDisplayQuote.date}</div>
-                      <div className={`quote-antet-code mt-0.5 px-2.5 py-0.5 rounded-full bg-[#e2efea] border border-[#b6d1c7] text-[10px] font-extrabold text-[#2d5c50] ${String(pdfDisplayQuote.orderCode || "").length > 22 ? "quote-antet-code-long" : ""}`}>
-                        {pdfDisplayQuote.orderCode}
-                      </div>
-                      {pdfOutputMode === "site" && <div className="site-output-badge">ŞANTİYE / ÜRETİM ÇIKTISI</div>}
-                    </div>
-
-                    <div className="flex justify-end items-center min-w-0">
-                      <FirmLogo src={brandLogo} companyName={pdfCompany.companyName} variant="document" decorative />
-                    </div>
-                  </div>
+                  <DocumentAntet companyName={pdfCompany.companyName} companyPhone={pdfCompany.phone} contactName={pdfCompany.ownerName} companyAddress={pdfCompany.address} logoUrl={brandLogo} title={pdfIsSite?"ÜRETİM ÇIKTISI":"TEKLİF FORMU"} date={pdfDisplayQuote.date} code={pdfDisplayQuote.orderCode} badge={pdfIsSite?"ŞANTİYE / ÜRETİM ÇIKTISI":undefined} />
 
                   {page.kind === "quote" && <>
                   {/* 2. MÜŞTERİ BİLGİLERİ & PROJE BİLGİLERİ */}
@@ -5841,7 +5820,7 @@ export default function App() {
 
                   {/* 3. RENKLİ PROJE DETAY TABLOSU */}
                   <div className="border border-slate-400 rounded overflow-hidden">
-                    <div className="bg-[#dceae6] text-[#284d45] text-center font-extrabold text-[10.5px] py-1 tracking-widest uppercase">
+                    <div className="bg-[var(--document-band)] text-[var(--document-band-text)] text-center font-extrabold text-[10.5px] py-1 tracking-widest uppercase">
                       PROJE DETAY{pdfPages.filter(p => p.kind === "quote").length > 1 && ` · Cephe ${page.start + 1}–${page.start + page.items.length}`}
                     </div>
                     <table className="w-full text-[10px] border-collapse">
@@ -5871,7 +5850,7 @@ export default function App() {
                           return (
                             <tr
                               key={it.id}
-                              className="bg-[#f4f8f7] border-b border-slate-300"
+                              className="bg-[var(--document-soft)] border-b border-slate-300"
                             >
                               <td className="py-1.5 px-2 border-r border-slate-300">
                                 <div className="font-extrabold text-slate-950">
@@ -5935,22 +5914,22 @@ export default function App() {
                         )}
 
                         {page.totals && !pdfIsSite && pdfQuote.vatIncluded && <tr className="border-b border-slate-300 bg-white"><td colSpan={pdfShowUnitPrices ? 3 : 2} className="py-1 px-2 border-r border-slate-300" /><td className="py-1 px-2 text-right font-bold text-sky-700 border-r border-slate-300 text-[9.5px]">KDV (%{pdfEffectiveVatRate})</td><td className="py-1 px-2 text-right font-extrabold text-sky-700">₺{pdfTotals.vatAmount.toLocaleString("tr-TR")}</td></tr>}
-                        {page.totals && <tr className="bg-[#e1eee9] text-[#244f45]">
-                          <td className="py-1.5 px-2 text-right font-bold text-[#315d52] border-r border-[#bdd2ca]">
+                        {page.totals && <tr className="bg-[var(--document-code-bg)] text-[var(--document-accent)]">
+                          <td className="py-1.5 px-2 text-right font-bold text-[var(--document-accent)] border-r border-[var(--document-code-line)]">
                             TOPLAM ALAN
                           </td>
                           <td
                             colSpan={2}
-                            className="py-1.5 px-2 text-center font-black text-[#244f45] border-r border-[#bdd2ca]"
+                            className="py-1.5 px-2 text-center font-black text-[var(--document-accent)] border-r border-[var(--document-code-line)]"
                           >
                             {pdfTotals.totalArea.toFixed(2)} m²
                           </td>
                           {pdfOutputMode !== "site" && pdfShowUnitPrices && (
-                            <td className="py-1.5 px-2 text-right font-bold text-[#315d52] border-r border-[#bdd2ca] text-[9.5px]">
+                            <td className="py-1.5 px-2 text-right font-bold text-[var(--document-accent)] border-r border-[var(--document-code-line)] text-[9.5px]">
                               TOPLAM TUTAR
                             </td>
                           )}
-                          <td className="py-1.5 px-2 text-right font-black text-xs text-[#244f45]">
+                          <td className="py-1.5 px-2 text-right font-black text-xs text-[var(--document-accent)]">
                             {pdfOutputMode === "site" ? "ÜRETİM" : `₺${pdfTotals.grandTotal.toLocaleString("tr-TR")}`}
                           </td>
                         </tr>}
@@ -5977,7 +5956,7 @@ export default function App() {
 
                       {page.signatures && pdfQuote.showValidity && (
                         <div className="text-right shrink-0">
-                          <span className="inline-block px-2.5 py-1 rounded bg-[#e2efea] border border-[#b6d1c7] text-[9.5px] font-extrabold text-[#2d5c50]">
+                          <span className="inline-block px-2.5 py-1 rounded bg-[var(--document-code-bg)] border border-[var(--document-code-line)] text-[9.5px] font-extrabold text-[var(--document-code-text)]">
                             {pdfQuote.validityDays} Gün Geçerlidir
                           </span>
                         </div>
@@ -6003,7 +5982,7 @@ export default function App() {
                       </div>
                     </div>
                   ) : (
-                    <div className="bg-[#f0f6f3] border border-[#bad2c9] rounded px-3 py-1.5 text-[9px]">
+                    <div className="bg-[var(--document-soft)] border border-[var(--document-code-line)] rounded px-3 py-1.5 text-[9px]">
                       <div className="font-extrabold text-slate-900">DÜZENLEYEN YETKİLİ (ELEKTRONİK TEKLİF)</div>
                       <div className="text-slate-700 mt-0.5"><strong>{pdfCompany.ownerName}</strong> — {pdfCompany.companyName} • Dijital ortamda hazırlanmıştır.</div>
                     </div>
@@ -6026,33 +6005,27 @@ export default function App() {
                   )}
 
                   <div className="relative z-10 space-y-4 flex-none quote-document-flow" data-quote-flow>
-                    <div className="flex justify-between items-start border-b-2 border-slate-900 pb-3">
-                      <div>
-                        <div className="text-[10px] font-bold tracking-widest text-amber-600 uppercase">
-                          ISO 128 &amp; TS EN 12519 İMALAT VE MONTAJ DETAY PAFTASI
-                        </div>
-                        <h2 className="text-xl font-black text-slate-950 uppercase mt-0.5">
-                          {pdfDisplayQuote.customerName} — CEPHE GÖRÜNÜŞ &amp; KESİT PROJESİ
-                        </h2>
+                    <DocumentAntet companyName={pdfCompany.companyName} companyPhone={pdfCompany.phone} contactName={pdfCompany.ownerName} companyAddress={pdfCompany.address} logoUrl={brandLogo} title="CEPHE PAFTASI" date={pdfDisplayQuote.date} code={pdfDisplayQuote.orderCode} badge={`PAFTA T-${String(pageIndex+1).padStart(2,"0")}`} />
+                    <div className="flex justify-between items-start gap-2 border-b border-slate-300 pb-1">
+                      <div className="min-w-0">
+                        <div className="text-[9px] font-bold tracking-wide text-slate-600 uppercase">ISO 128 &amp; TS EN 12519 İMALAT VE MONTAJ DETAY PAFTASI</div>
+                        <h2 className="text-xs font-bold text-slate-950 uppercase">{pdfDisplayQuote.customerName} — CEPHE GÖRÜNÜŞ &amp; KESİT PROJESİ</h2>
                       </div>
-                      <div className="text-right text-xs">
-                        <div className="font-black text-slate-900">PAFTA NO: T-{String(pageIndex + 1).padStart(2, "0")}</div>
-                        <div className="text-slate-600">BİRİM: mm • ÖLÇEK: ORANTILI</div>
-                      </div>
+                      <div className="text-[9px] text-right text-slate-600 whitespace-nowrap">BİRİM: mm • ÖLÇEK: ORANTILI</div>
                     </div>
 
                     <ISOTechnicalCADDrawing items={page.items.map((item, i) => ({ ...item, facadeName: "Cephe " + (page.start + i + 1) }))} largeMode whiteGlass={workshopSettings.pdfGlassWhite} />
                   </div>
 
-                  <div className="relative z-10 border-2 border-slate-900 grid grid-cols-4 text-[10px] quote-document-flow flex-none" data-quote-flow>
-                    <div className="p-3 border-r border-slate-900">
+                  <div className="relative z-10 border border-slate-300 grid grid-cols-4 text-[10px] quote-document-flow flex-none" data-quote-flow>
+                    <div className="p-3 border-r border-slate-300">
                       <div className="font-bold text-slate-500">YÜKLENİCİ FİRMA</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
                         {pdfCompany.companyName}
                       </div>
                       <div className="text-slate-600 mt-0.5">{pdfCompany.address}</div>
                     </div>
-                    <div className="p-3 border-r border-slate-900">
+                    <div className="p-3 border-r border-slate-300">
                       <div className="font-bold text-slate-500">PROJE / MÜŞTERİ</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
                         {pdfDisplayQuote.customerName}
@@ -6061,7 +6034,7 @@ export default function App() {
                         {pdfDisplayQuote.customerAddress || "-"}
                       </div>
                     </div>
-                    <div className="p-3 border-r border-slate-900">
+                    <div className="p-3 border-r border-slate-300">
                       <div className="font-bold text-slate-500">TEKLİF &amp; TARİH</div>
                       <div className="font-black text-xs text-slate-950 mt-0.5">
                         {pdfDisplayQuote.orderCode}

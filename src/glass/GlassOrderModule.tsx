@@ -65,6 +65,8 @@ type Props = {
   companyPhone?: string;
   contactName?: string;
   logoUrl?: string;
+  brandColor?: string;
+  companyAddress?: string;
   customers: CustomerLike[];
   quotes: QuoteLike[];
   prices: GlassSupplierPrice[];
@@ -101,7 +103,7 @@ function newOrder(existing: GlassOrder[], workshop: WorkshopSettings): GlassOrde
   });
 }
 
-export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, onCommitPayment, onCommitOrder, showToast, accounts, today, lockedUntil, confirm }: Props) {
+export function GlassOrderModule({ companyName, companyEmail, companyPhone, contactName, logoUrl, brandColor, companyAddress, customers, quotes, prices, orders, payments, workshop, cloudHint, openOrderId, onOpenOrderConsumed, onPrices, onOrders, onPayments, onCommitPayment, onCommitOrder, showToast, accounts, today, lockedUntil, confirm }: Props) {
   const liveOrders = orders.filter((row) => !row.isDeleted);
   const livePrices = distinctSupplierPrices(prices);
   const [view, setView] = useState<"orders" | "prices" | "debt">("orders");
@@ -250,7 +252,7 @@ export function GlassOrderModule({ companyName, companyEmail, companyPhone, cont
     showToast(parsed.length + " ölçü satırı eklendi.");
   };
 
-  const pdfOptions = { companyName, companyEmail, companyPhone, contactName, logoUrl, prices: livePrices, inkSaver, includeSupplierCost };
+  const pdfOptions = { companyName, companyEmail, companyPhone, contactName, logoUrl, brandColor, companyAddress, prices: livePrices, inkSaver, includeSupplierCost };
   const pdfKey = (order: GlassOrder) => JSON.stringify([glassOrderReviewFingerprint(order), order, pdfOptions]);
   const currentPdfKey = editing && canFinalize(editing) ? pdfKey(editing) : "";
   const readyPdf = preparedPdf?.key === currentPdfKey ? preparedPdf.file : null;

@@ -2,10 +2,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet, FileText, Printer } from "lucide-react";
 import type { Sheet } from "../lib/xlsx";
-import { exportCsv, exportExcel, openTablePdf } from "./exports";
+import { exportCsv, exportExcel, openTablePdf, printCompanyFields, type PrintCompany } from "./exports";
 
 export type ExportSpec = { name: string; title: string; subtitle?: string; sheets: Sheet[]; summary?: Array<[string, string]>; note?: string; taxBasis?: string };
-export type ExportCompany = { name: string; line?: string };
+export type ExportCompany = PrintCompany;
 
 export function ExportMenu({ build, company, label = "Dışa aktar", disabled = false, compact = false }: { build: () => ExportSpec; company: ExportCompany; label?: string; disabled?: boolean; compact?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -22,7 +22,7 @@ export function ExportMenu({ build, company, label = "Dışa aktar", disabled = 
     const spec = build();
     if (kind === "xlsx") exportExcel(spec.name, spec.sheets);
     else if (kind === "csv") exportCsv(spec.name, spec.sheets[0]?.rows || []);
-    else { const s = spec.sheets[0]; openTablePdf(spec.name, { title: spec.title, subtitle: spec.subtitle, companyName: company.name, companyLine: company.line, header: (s?.rows[0] || []).map((h) => String(h ?? "")), rows: (s?.rows || []).slice(1), moneyCols: s?.moneyCols, summary: spec.summary, note: spec.note, taxBasis: spec.taxBasis }); }
+    else { const s = spec.sheets[0]; openTablePdf(spec.name, { title: spec.title, subtitle: spec.subtitle, ...printCompanyFields(company), header: (s?.rows[0] || []).map((h) => String(h ?? "")), rows: (s?.rows || []).slice(1), moneyCols: s?.moneyCols, summary: spec.summary, note: spec.note, taxBasis: spec.taxBasis }); }
   };
   return (
     <div className="fx-export" ref={ref}>

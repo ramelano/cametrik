@@ -4,6 +4,7 @@ import { fitFacadeDimensions } from "./document-layout";
 import { documentReferenceProfiles, documentReferenceNote, documentPanelDetails, documentAccessoryRows } from "./document-reference";
 import { A4_CANVAS_HEIGHT, A4_CANVAS_WIDTH, buildPdfFromJpegPages, type JpegPdfPage } from "./glass-order-pdf";
 import { captureCanvasText } from "./pdf-text-layer";
+import { DOCUMENT_FONT, documentPalette, loadDocumentLogo, drawDocumentAntet, drawDocumentFooter, type DocumentFirm } from "./document-style";
 import { manualCutListStatus, type ManualCutState } from "./manual-cut-list";
 
 export type ManufacturingQuote = Omit<QuoteGlassSource,"items"> & { items?: (QuoteGlassItem & {manualCutList?:unknown})[]; date?:string; deliveryDate?:string };
@@ -144,30 +145,30 @@ export function manufacturingFilename(orderCode: unknown) {
   return `IMALAT_FORMU_${safe}.pdf`;
 }
 const fmt=(v:number)=>Number(v).toLocaleString("tr-TR",{maximumFractionDigits:2});
-const FONT="'Segoe UI', 'Noto Sans', Arial, sans-serif";
-export async function renderManufacturingJpegPages(quote:ManufacturingQuote,companyName:string,allowanceMm:number,order?:GlassOrder|null):Promise<JpegPdfPage[]>{
+const FONT=DOCUMENT_FONT;
+export async function renderManufacturingJpegPages(quote:ManufacturingQuote,companyName:string,allowanceMm:number,order?:GlassOrder|null,firm:DocumentFirm={}):Promise<JpegPdfPage[]>{
   const pages=manufacturingPages(quote,allowanceMm,order);
   if(!pages.length)throw new Error("İmalat formu için en az bir cephe gerekli.");
   const output:JpegPdfPage[]=[];
+  const p=documentPalette(firm.brandColor),logo=await loadDocumentLogo(firm.logoUrl);
+  const antetFirm={...firm,companyName:docText(companyName,"Cametrik"),companyPhone:docText(firm.companyPhone,""),contactName:docText(firm.contactName,""),companyEmail:docText(firm.companyEmail,""),companyAddress:docText(firm.companyAddress,"")};
   for(const [pageNo,page] of pages.entries()){
     const canvas=document.createElement("canvas");canvas.width=A4_CANVAS_WIDTH;canvas.height=A4_CANVAS_HEIGHT;
     const ctx=canvas.getContext("2d");if(!ctx)throw new Error("Belge çizilemedi.");
     const textRuns=captureCanvasText(ctx);
     const W=canvas.width,H=canvas.height,M=65,R=W-M;
-    const ink="#243d43",muted="#536b71",teal="#35675b",line="#c7d9d6",soft="#e6f0ec",light="#f5f8f7";
+    const {ink,muted,accent:teal,line,band:soft,soft:light}=p;
     const rect=(x:number,y:number,w:number,h:number,color:string)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)};
     const txt=(value:unknown,x:number,y:number,size=27,color=ink,weight=500,max=1450,align:CanvasTextAlign="left")=>{
       ctx.font=`${weight} ${size}px ${FONT}`;ctx.fillStyle=color;ctx.textAlign=align;ctx.textBaseline="middle";
       ctx.fillText(String(value??"—"),x,y,max);
     };
     const rule=(y:number)=>rect(M,y,R-M,2,line);
-    const band=(title:string,y:number)=>{rect(M,y,R-M,50,soft);txt(title,M+18,y+25,28,teal,800,R-M-36);};
+    const band=(title:string,y:number)=>{rect(M,y,R-M,50,soft);txt(title,W/2,y+25,28,p.bandText,800,R-M-36,"center");};
     const {item,cut,copies}=page;
     if(page.kind==="control"){
-      rect(0,0,W,H,"#ffffff");rect(M,46,R-M,135,light);rect(M,46,8,135,"#8bb7a8");
-      txt(docText(companyName,"Cametrik"),M+24,80,38,ink,750,780);txt("İMALAT FORMU",R-22,83,42,teal,800,580,"right");
-      txt("ATÖLYE NÜSHASI · FİYATSIZ · KESİM KONTROL FİŞİ",M+24,141,24,muted,650,970);
-      txt([docText(quote.orderCode,"Proje"),docText(quote.date)].join(" · "),R-22,141,28,ink,700,500,"right");
+      rect(0,0,W,H,"#ffffff");
+      drawDocumentAntet(ctx,{...antetFirm,title:"İMALAT FORMU",date:docText(quote.date,""),code:docText(quote.orderCode,"Proje"),badge:"ATÖLYE NÜSHASI · FİYATSIZ"},logo,p,W,M);
       rect(M,199,R-M,110,page.documentReady?soft:"#fff0df");
       txt(page.documentReady?"CAM VE PROFİL DOĞRULANDI · USTA KONTROLÜ":"ÖN KONTROL · KESİM YAPMAYIN",M+18,226,30,page.documentReady?teal:"#8b431a",800,R-M-36);
       txt(`CAM: ${page.glassVerified?"DOĞRULANDI":"DOĞRULANMADI"} · PROFİL: ${page.profileVerified?"DOĞRULANDI":page.manualState==="stale"?"GÜNCEL DEĞİL":"DOĞRULANMADI"}`,M+18,273,27,page.documentReady?teal:"#8b431a",800,R-M-36);
@@ -175,32 +176,30 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
       txt(docText(quote.projectTitle),M,389,27,muted,600,1060);
       txt(`Teslim: ${docText(quote.deliveryDate,"Belirtilmedi")}`,R,389,25,muted,600,440,"right");
       let y=430;page.controlLines.forEach((row,i)=>{
-        if(row.kind==="section") { rect(M,y,R-M,40,soft);txt(row.text,M+15,y+20,26,teal,800,R-M-30); }
-        else { if(row.kind==="title")rect(M,y,R-M,40,i%2?light:"#f0f5f3");txt(row.text,M+16,y+20,row.kind==="note"?23:26,row.kind==="note"?muted:ink,row.kind==="title"?750:550,R-M-32); }
+        if(row.kind==="section") { rect(M,y,R-M,40,soft);txt(row.text,W/2,y+20,26,p.bandText,800,R-M-30,"center"); }
+        else { if(row.kind==="title")rect(M,y,R-M,40,i%2?light:p.header);txt(row.text,M+16,y+20,row.kind==="note"?23:26,row.kind==="note"?muted:ink,row.kind==="title"?750:550,R-M-32); }
         y+=44;
       });
       const status=page.documentReady?"Kayıtlı doğrulamalar mevcut; usta son fiziksel kontrolünü ve üretici talimatlarını uygular.":"Cam ve profil doğrulanmadan kesime başlanmaz; eksik açı, boy veya adet yerine tahmin kullanılmaz.";
       rule(H-235);txt(status,M,H-207,24,page.documentReady?teal:"#8b431a",750,R-M);
       if(page.withheld)txt("Ticari metin çıktıdan çıkarıldı; eksik özel notları usta ile ayrıca teyit edin.",M,H-173,23,"#8b431a",650,R-M);
       txt("Son kontrol eden: ____________________  Tarih: ______________  İmza: ______________",M,H-125,25,ink,550,R-M);
-      rule(H-76);txt("Cametrik · Atölye kontrol formu",M,H-42,23,muted,650);txt(`Sayfa ${pageNo+1}/${pages.length}`,R,H-42,23,muted,650,250,"right");
+      drawDocumentFooter(ctx,"Cametrik · Atölye kontrol formu",pageNo+1,pages.length,p,W,H,M);
       const bytes=await new Promise<Uint8Array>((resolve,reject)=>canvas.toBlob(async blob=>{try{if(!blob)throw new Error("Sayfa oluşturulamadı.");resolve(new Uint8Array(await blob.arrayBuffer()));}catch(error){reject(error);}},"image/jpeg",.94));
       output.push({bytes,width:W,height:H,textRuns});canvas.width=0;canvas.height=0;continue;
     }
-    rect(0,0,W,H,"#ffffff");rect(M,46,R-M,135,light);rect(M,46,8,135,"#8bb7a8");
-    txt(companyName||"Cametrik",M+24,80,38,ink,750,790);txt("İMALAT FORMU",R-22,83,42,teal,800,580,"right");
-    txt("ATÖLYE NÜSHASI · FİYATSIZ · KESİM KONTROL FİŞİ",M+24,141,24,muted,650,970);
-    txt([quote.orderCode||"Proje",quote.date].filter(Boolean).join(" · "),R-22,141,28,ink,700,500,"right");
-    rect(M,199,R-M,81,page.reference?"#e6f0ec":"#fff0df");
+    rect(0,0,W,H,"#ffffff");
+    drawDocumentAntet(ctx,{...antetFirm,title:"İMALAT FORMU",date:docText(quote.date,""),code:docText(quote.orderCode,"Proje"),badge:"ATÖLYE NÜSHASI · FİYATSIZ"},logo,p,W,M);
+    rect(M,199,R-M,81,page.reference?soft:"#fff0df");
     txt(page.reference?"REFERANS BOYLARI · KESİM YAPMAYIN · ONAY BEKLENİYOR":page.calibrated?"BELGE ÖRNEKLERİNE DAYALI TAHMİN · KESİM YAPMAYIN":"TAHMİNİ ÖLÇÜLER · KESİM YAPMAYIN",M+18,226,30,page.reference?teal:"#8b431a",800,R-M-36);
     txt("CAM: DOĞRULANMADI · PROFİL: DOĞRULANMADI — usta onayı gerekli.",M+18,259,24,page.reference?teal:"#8b431a",600,R-M-36);
-    txt(`CEPHE ${page.index+1}${page.parts>1? ` · ${page.part+1}/${page.parts}`:""}  |  ${item.facadeName||"Cephe"}`,M,318,30,teal,800,R-M);
-    txt(quote.projectTitle||"—",M,362,29,ink,750,980);
-    txt(`Teslim: ${quote.deliveryDate||"Belirtilmedi"}`,R,362,26,muted,600,480,"right");rule(389);
+    txt(`CEPHE ${page.index+1}${page.parts>1? ` · ${page.part+1}/${page.parts}`:""}  |  ${docText(item.facadeName,"Cephe")}`,M,318,30,teal,800,R-M);
+    txt(docText(quote.projectTitle),M,362,29,ink,750,980);
+    txt(`Teslim: ${docText(quote.deliveryDate,"Belirtilmedi")}`,R,362,26,muted,600,480,"right");rule(389);
     // Proportional external dimensions; panels and profile locations are schematic, not cross sections.
     rect(M,405,R-M,330,light);
     txt("SİSTEM VE MALZEME",M+18,437,24,teal,800,900);
-    txt(item.seriesName||String(item.mechType||"Sistem belirtilmemiş"),M+18,475,29,ink,750,840);
+    txt(docText(item.seriesName,String(item.mechType||"Sistem belirtilmemiş")),M+18,475,29,ink,750,840);
     txt(`Profil rengi: ${item.aluminumColor||"—"}`,M+18,514,26,ink,550,840);
     txt(`Cam: ${item.glassColor||"—"} · ${item.glassShortLabel||item.glassFeature||item.glassType||"—"}`,M+18,551,26,ink,550,840);
     txt(page.valid?`Dış ölçü: ${fmt(cut.width)} × ${fmt(cut.height)} mm`:"Geçersiz ölçü / yapılandırma",M+18,592,30,ink,800,840);
@@ -226,7 +225,7 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
     let rowY=802;
     for(const row of page.rows){
       rect(M,rowY,R-M,47,rowY%2?light:"#ffffff");
-      txt(row.position||"Eşit bölmeli genel tahmin",M+15,rowY+24,25,ink,600,630);
+      txt(docText(row.position,"Eşit bölmeli genel tahmin"),M+15,rowY+24,25,ink,600,630);
       txt(`${row.widthMm} × ${row.heightMm} mm`,M+725,rowY+24,28,ink,750,400);
       txt(`${row.quantity} adet`,R-18,rowY+24,27,ink,750,220,"right");rowY+=47;
     }
@@ -236,7 +235,7 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
     if(Math.abs(area-billable)>0.0000001)txt(`Satır yuvarlamalı hesap alanı: ${fmtNullable(billable)} m²`,R,rowY+43,22,muted,550,R-M,"right");
     let py=rowY+65;
     band(page.reference?"PROFİL LİSTESİ · REFERANS BOYLARI":page.calibrated?"PROFİL LİSTESİ · BELGE ÖRNEĞİ TAHMİNİ":"PROFİL LİSTESİ · TAHMİNİ BOYLAR",py);py+=50;
-    rect(M,py,R-M,49,"#f0f5f3");
+    rect(M,py,R-M,49,p.header);
     txt("NO",M+14,py+25,21,teal,800,60);
     txt("PROFİL / KATALOG KODU",M+80,py+25,22,teal,800,650);
     txt(page.reference?"REF. mm":"TAHM. mm",M+820,py+25,21,teal,800,145,"right");
@@ -295,14 +294,14 @@ export async function renderManufacturingJpegPages(quote:ManufacturingQuote,comp
       txt("ATÖLYE NOTLARI / KATALOG VE İŞLEME DETAYI",M,fy+237,24,teal,750,R-M);
       for(let y=fy+285;y<H-95;y+=60)rule(y);
     }
-    rule(H-76);txt("Cametrik · Atölye kontrol formu",M,H-42,23,muted,650);txt(`Sayfa ${pageNo+1}/${pages.length}`,R,H-42,23,muted,650,250,"right");
+    drawDocumentFooter(ctx,"Cametrik · Atölye kontrol formu",pageNo+1,pages.length,p,W,H,M);
     const bytes=await new Promise<Uint8Array>((resolve,reject)=>canvas.toBlob(async blob=>{try{if(!blob)throw new Error("Sayfa oluşturulamadı.");resolve(new Uint8Array(await blob.arrayBuffer()));}catch(error){reject(error);}},"image/jpeg",.94));
     output.push({bytes,width:W,height:H,textRuns});canvas.width=0;canvas.height=0;
   }
   return output;
 }
-export async function generateManufacturingPdf(quote:ManufacturingQuote,companyName:string,allowanceMm:number,order?:GlassOrder|null){
-  const pages=await renderManufacturingJpegPages(quote,companyName,allowanceMm,order);
+export async function generateManufacturingPdf(quote:ManufacturingQuote,companyName:string,allowanceMm:number,order?:GlassOrder|null,firm:DocumentFirm={}){
+  const pages=await renderManufacturingJpegPages(quote,companyName,allowanceMm,order,firm);
   const bytes=buildPdfFromJpegPages(pages);
   return new File([new Uint8Array(bytes)],manufacturingFilename(quote.orderCode),{type:"application/pdf"});
 }
