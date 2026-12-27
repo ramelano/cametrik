@@ -134,6 +134,18 @@ export async function handleMember(op: string, body: Record<string, unknown>, ct
   const member = await memberFromJwt(ctx);
   if (!member) return ctx.json({ ok: false, error: "member_session_required", detail: "Firma oturumu gerekli." }, 401);
 
+  if (op === "member_bug_report") {
+    if (!member.active) return ctx.json({ ok: false, error: "inactive_member", detail: "Aktif firma oturumu gerekli." }, 403);
+    const submissionId = uuid(body.submission_id);
+    const description = typeof body.description === "string" ? body.description.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim() : "";
+    const screen = typeof body.screen === "string" && ["home","studio","pending","approved","archive","accounting","glass","settings","stats","calendar","unknown"].includes(body.screen) ? body.screen : null;
+    const appVersion = typeof body.app_version === "string" && /^[A-Za-z0-9._-]{1,80}$/.test(body.app_version) ? body.app_version : null;
+    if (!submissionId || description.length < 10 || description.length > 2000 || !screen || !appVersion) return ctx.json({ ok: false, error: "invalid_bug_report", detail: "Hata açıklaması ve ekran bilgilerini kontrol edin." }, 400);
+    if (!(await ctx.rateLimit("bug-report:" + member.tenantId, 3600, 10))) return ctx.json({ ok: false, error: "rate_limited", detail: "Çok fazla bildirim gönderdiniz. Lütfen daha sonra tekrar deneyin." }, 429);
+    await must(ctx, op, ctx.service.from("bug_reports").upsert({ tenant_id: member.tenantId, submission_id: submissionId, description, screen, app_version: appVersion }, { onConflict: "tenant_id,submission_id", ignoreDuplicates: true }));
+    return ctx.json({ ok: true });
+  }
+
   if (op === "member_event") {
     const event = String(body.event || "");
     if (!["login_success", "session_resume", "logout"].includes(event)) return ctx.json({ ok: false, error: "invalid_event" }, 400);
@@ -225,6 +237,28 @@ async function auditAdmin(ctx: Ctx, details: string, module: string, tenantId: s
 
 export async function handleAdmin(op: string, body: Record<string, unknown>, ctx: Ctx): Promise<Response | null> {
   const s = ctx.service;
+  if (op === "bug_reports_list") {
+    const status = body.status;
+    if (status !== "all" && status !== "new" && status !== "in_review" && status !== "resolved") return ctx.json({ ok: false, error: "invalid_status" }, 400);
+    const offset = Number(body.offset || 0);
+    if (!Number.isInteger(offset) || offset < 0 || offset > 1000000) return ctx.json({ ok: false, error: "invalid_offset" }, 400);
+    let query = s.from("bug_reports").select("id,tenant_id,submission_id,description,screen,app_version,status,created_at,updated_at");
+    if (status !== "all") query = query.eq("status", status);
+    const [reports, countResult] = await Promise.all([
+      must<any[]>(ctx, op, query.order("created_at", { ascending: false }).order("id").range(offset, offset + 49)),
+      s.from("bug_reports").select("id", { count: "exact", head: true }).eq("status", "new"),
+    ]);
+    if (countResult.error) throw ctx.dbFailure(countResult.error, op);
+    return ctx.json({ ok: true, reports: reports || [], new_count: countResult.count || 0 });
+  }
+  if (op === "bug_report_update") {
+    const id = uuid(body.id);
+    const status = body.status;
+    if (!id || (status !== "new" && status !== "in_review" && status !== "resolved")) return ctx.json({ ok: false, error: "invalid_bug_report_update" }, 400);
+    const report = await must<any>(ctx, op, s.from("bug_reports").update({ status, updated_at: new Date().toISOString() }).eq("id", id).select("id").maybeSingle());
+    if (!report) return ctx.json({ ok: false, error: "bug_report_not_found", detail: "Bildirim bulunamadı." }, 404);
+    return ctx.json({ ok: true });
+  }
 
   if (op === "legal_settings_get") {
     const data = await must<any>(ctx, "legal_get", s.from("app_legal_settings").select("service_name,controller_name,contact_email,address,phone,kep,mersis,updated_at").eq("id", true).maybeSingle());

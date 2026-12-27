@@ -10,7 +10,7 @@ export type MarhLabRoute = {
 };
 
 export const MEMBER_TABS = new Set(["home", "studio", "pending", "approved", "archive", "accounting", "glass", "settings", "stats", "calendar"]);
-export const ADMIN_SECTIONS = new Set(["overview", "members-all", "members-active", "members-recovery", "analytics-overview", "visits", "audit", "health", "profile", "sales-billing", "sales-packages", "sales-demos", "sales-announcements", "security-logins", "security-alerts"]);
+export const ADMIN_SECTIONS = new Set(["overview", "members-all", "members-active", "members-recovery", "analytics-overview", "visits", "audit", "health", "profile", "sales-billing", "sales-packages", "sales-demos", "sales-announcements", "security-logins", "security-alerts", "bug-reports"]);
 
 export function defaultMarhLabRoute(): MarhLabRoute {
   return { viewMode: "landing", memberTab: "home", adminSection: "overview", overlay: null, adminDrawer: false };

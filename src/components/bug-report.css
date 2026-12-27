@@ -1,0 +1,31 @@
+.member-bug-dialog {
+  background: var(--ds-surface, #fff);
+  color: var(--ds-text, #111827);
+  border: 1px solid var(--ds-line, #cbd5e1);
+  border-radius: 16px;
+  width: min(540px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 0;
+  margin: auto;
+  box-shadow: 0 20px 60px #0005;
+  overflow-y: auto;
+}
+.member-bug-dialog::backdrop { background: #0009; }
+.member-bug-form { display: grid; gap: 10px; padding: 18px; }
+.member-bug-label { font-size: 14px; font-weight: 650; }
+.member-bug-form textarea {
+  width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--ds-field-border, #94a3b8);
+  color: var(--ds-text, #111827); background: var(--ds-bg, #f8fafc);
+  font-size: 16px; line-height: 1.45; resize: vertical;
+}
+.member-bug-context { padding: 12px; border-radius: 10px; background: var(--ds-raised, #e2e8f0); display: grid; gap: 4px; overflow-wrap: anywhere; }
+.member-bug-primary,.member-bug-secondary { border-radius: 10px; min-height: 44px; padding: 8px 14px; font-size: 14px; font-weight: 650; }
+.member-bug-primary { color: var(--ds-on, #fff); background: var(--ds-accent, #0f766e); }
+.member-bug-secondary { color: var(--ds-text, #111827); border: 1px solid var(--ds-line, #94a3b8); }
+.member-bug-form button:disabled { opacity: .55; cursor: not-allowed; }
+.member-bug-error { color: var(--ds-danger, #dc2626); font-size: 14px; overflow-wrap:anywhere; }
+.bug-inbox-report { display:grid; gap: 8px; border:1px solid var(--ds-line,#64748b); border-radius:12px; padding: 14px; min-width:0; }
+.bug-inbox-list { display:grid; gap:12px; margin-block:12px; }
+.bug-inbox-description { white-space:pre-wrap; overflow-wrap:anywhere; }
+.bug-inbox-controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.bug-inbox-controls select { min-height:44px; max-width:100%; }

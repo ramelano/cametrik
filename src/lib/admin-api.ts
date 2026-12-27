@@ -15,6 +15,13 @@ export type ConsentRow = { tenant_id: string; document: string; version: string;
 export type TenantFeatures = { tenant_id: string; finance_enabled: boolean; plan_id?: string | null; finance_override?: boolean | null; features?: PlanFeatures | null; updated_at?: string };
 
 export const adminApi = {
+  bugReports: async (status: import("./bug-report").BugReportStatus | "all", offset: number) => {
+    const data = await invokeAdminEdge({ operation:"bug_reports_list", status, offset });
+    if (!Array.isArray(data?.reports)) throw new Error("Hata bildirimleri alınamadı.");
+    return { reports: data.reports as import("./bug-report").BugReport[], newCount: Number(data.new_count || 0) };
+  },
+  updateBugReport: (id: string, status: import("./bug-report").BugReportStatus) => invokeAdminEdge({ operation:"bug_report_update", id, status }),
+
   billing: async () => { const d = await invokeAdminEdge({ operation: "billing_overview" }); return { subscriptions: (d?.subscriptions || []) as Subscription[], payments: (d?.payments || []) as Payment[] }; },
   saveSubscription: (sub: Subscription) => invokeAdminEdge({ operation: "subscription_upsert", ...sub }),
   savePayment: async (payment: Payment) => (await invokeAdminEdge({ operation: "payment_upsert", ...payment }))?.payment as Payment,

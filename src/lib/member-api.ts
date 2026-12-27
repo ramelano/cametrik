@@ -54,3 +54,9 @@ export async function fetchPublicPackages(): Promise<PlanPackage[]> {
   if (!Array.isArray(data?.packages)) throw new Error("Paket kataloğu alınamadı.");
   return data.packages.filter((p: PlanPackage) => p.is_active !== false);
 }
+
+/** User-initiated report; no auto capture or retry queue. */
+export async function submitBugReport(input: import("./bug-report").BugReportInput) {
+  const data = await call({ operation: "member_bug_report", ...input });
+  if (data?.ok !== true) throw new Error("Bildirim kaydedilemedi.");
+}

@@ -27,6 +27,8 @@ export type JpegPdfPage = {
   width: number;
   height: number;
   textRuns?: PdfTextRun[];
+  /** Opt-in: wide financial tables keep landscape A4; existing forms stay portrait. */
+  landscape?: boolean;
 };
 
 export type GlassOrderPdfOptions = DocumentFirm & {
@@ -155,10 +157,11 @@ export function buildPdfFromJpegPages(pages: JpegPdfPage[]): Uint8Array {
   const fonts = buildPdfTextFonts(pageText.flat(), addObject);
 
   for (const [index, page] of safePages.entries()) {
+    const pageWidth=page.landscape?A4_HEIGHT_PT:A4_WIDTH_PT,pageHeight=page.landscape?A4_WIDTH_PT:A4_HEIGHT_PT;
     const imageId = objects.length + 2;
     const contentId = objects.length + 3;
     const pageId = addObject(ascii(
-      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4_WIDTH_PT} ${A4_HEIGHT_PT}] /Resources << /XObject << /Im0 ${imageId} 0 R >> ${fonts.resources} >> /Contents ${contentId} 0 R >>`,
+      `<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /XObject << /Im0 ${imageId} 0 R >> ${fonts.resources} >> /Contents ${contentId} 0 R >>`,
     ));
     pageIds.push(pageId);
 
@@ -167,7 +170,7 @@ export function buildPdfFromJpegPages(pages: JpegPdfPage[]): Uint8Array {
     );
     addObject(concatBytes([imageHeader, page.bytes, ascii("\nendstream")]));
 
-    const placed = fitPdfImage(page.width, page.height, A4_WIDTH_PT, A4_HEIGHT_PT);
+    const placed = fitPdfImage(page.width, page.height, pageWidth, pageHeight);
     const content = `q\n${placed.width.toFixed(5)} 0 0 ${placed.height.toFixed(5)} ${placed.x.toFixed(5)} ${placed.y.toFixed(5)} cm\n/Im0 Do\nQ\n`
       + pdfTextCommands(pageText[index], fonts, placed);
     const contentBytes = ascii(content);
