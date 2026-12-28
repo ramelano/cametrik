@@ -25,6 +25,7 @@ export type StatsQuote = {
   discountPercent?: unknown;
   vatIncluded?: unknown;
   vatRate?: unknown;
+  pricingPolicy?: unknown;
   items?: Array<{ seriesName?: unknown; seriesId?: unknown; mechType?: unknown; widthCm?: unknown; heightCm?: unknown; quantity?: unknown; unitPrice?: unknown }>;
 };
 

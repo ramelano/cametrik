@@ -1,6 +1,7 @@
 import { calibratedGioSafeDraft } from "./giosafe-calibrated-draft";
 import { selectedDocumentReference, documentReferenceRows, documentReferenceGlassFeature } from "./document-reference";
 import { glassLineFieldErrors } from "./form-validation";
+import { resolveQuoteVatRate } from "./pricing";
 // Cam siparişi: ölçü, m², camcı alış maliyeti, borç bakiyesi ve paylaşım metni.
 // Saf hesaplar; tarayıcı/Supabase bağımlılığı yok.
 
@@ -249,7 +250,7 @@ export function calcGlassOrderCost(order: Pick<GlassOrder, "lines" | "unitPriceO
   const { totalQty, totalM2 } = summarizeGlassLines(order.lines || []);
   const unitPrice = resolveUnitPrice(order, prices);
   const subtotal = Math.round(totalM2 * unitPrice);
-  const vatRate = Number.isFinite(Number(order.vatRate)) ? Number(order.vatRate) : 20;
+  const vatRate = resolveQuoteVatRate(order.vatRate);
   const vatAmount = order.vatEnabled ? Math.round(subtotal * vatRate / 100) : 0;
   return { totalQty, totalM2, unitPrice, subtotal, vatAmount, payable: subtotal + vatAmount };
 }
@@ -766,7 +767,7 @@ export function normalizeGlassOrder(value: unknown): GlassOrder {
     reopenedAt: typeof src.reopenedAt === "string" && Number.isFinite(Date.parse(src.reopenedAt)) ? new Date(src.reopenedAt).toISOString() : null,
     unitPriceOverride: override != null && Number.isFinite(override) ? override : null,
     vatEnabled: Boolean(src.vatEnabled),
-    vatRate: Number.isFinite(Number(src.vatRate)) ? Number(src.vatRate) : 20,
+    vatRate: resolveQuoteVatRate(src.vatRate),
     salePrice: Number.isFinite(Number(src.salePrice)) ? Number(src.salePrice) : 0,
     lines: Array.isArray(src.lines) ? src.lines.map(normalizeGlassLine) : [emptyGlassLine()],
     notes: String(src.notes || ""),

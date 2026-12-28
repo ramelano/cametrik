@@ -5,7 +5,7 @@ import { quoteGlassEstimates } from "../lib/glass-order";
 const fmt = (v: number) => v.toLocaleString("tr-TR", { maximumFractionDigits: 3 });
 const systemLabels: Record<string, string> = { katlanir: "Katlanır", surme: "Sürme", giyotin: "Giyotin", isicamli: "Isıcamlı" };
 
-const calculationMethod = <p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması yedi Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p>;
+const calculationMethod = <p>Teklifte girilen ölçü mm olarak gösterilir, kayıt cm olarak saklanır. Seçilmiş birebir belge referansı dışında yalnızca ön hesap kullanılır. Uygun Gio-Safe yapılandırması dokuz Winnice örneğinden kalibre edilmiş tahmindir; diğer sistemler eşit bölmeli genel tahmindir.</p>;
 
 // Compact wizard mode has a single disclosure containing every technical detail.
 // The default mode preserves the full glass-order reference layout.

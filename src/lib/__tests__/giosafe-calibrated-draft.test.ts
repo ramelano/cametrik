@@ -4,10 +4,10 @@ import { matchingGioSafeReference,gioSafeReferenceRows,gioSafeReferenceProfiles 
 
 const sample={seriesId:"giosafe-giyotin",mechType:"giyotin",widthCm:350,heightCm:280,panels:3,quantity:1,
  glassType:"4+12+4",glassColor:"Şeffaf+Füme",aluminumColor:"Antrasit Gri",angleDeg:0,motorized:true,openingDirection:"Yukarı Açılır"};
-const dimensions=[[325,250],[300,250],[325,220],[280,230],[350,280],[280,230.1],[312.7,253.7]];
+const dimensions=[[325,250],[300,250],[325,220],[280,230],[350,280],[280,230.1],[312.7,253.7],[400,270],[325,270]];
 
 describe("Gio-Safe empirical draft, never a certified production result",()=>{
- it("reproduces all 7 supplied exact glass and profile references at their observed configurations",()=>{
+ it("reproduces all 9 supplied exact glass and profile references at their observed configurations",()=>{
    for(const [widthCm,heightCm] of dimensions){
      const item={...sample,widthCm,heightCm,glassColor:heightCm===230.1?"Füme+Şeffaf":"Şeffaf+Füme"};
      const ref=matchingGioSafeReference(item)!;

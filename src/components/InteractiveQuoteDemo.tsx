@@ -53,7 +53,7 @@ export default function InteractiveQuoteDemo() {
   const values = FIELDS.map(f => demoNumber(fields[f.key], f.min, f.max, f.integer));
   const [width, height, panels, quantity] = values;
   const totals = width !== null && height !== null && panels !== null && quantity !== null
-    ? calcQuoteTotals([{ widthCm: width, heightCm: height, quantity, unitPrice: current.price }], discount, vat, 20)
+    ? calcQuoteTotals([{ widthCm: width, heightCm: height, quantity, unitPrice: current.price }], discount, vat, 20,"decimal-v1")
     : null;
   const reset = () => { setSystem(0); setFields(INITIAL); setDiscount(0); setVat(true); };
 

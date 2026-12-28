@@ -72,3 +72,22 @@ describe("three-facade WinNice document fixture",()=>{
     expect(quoteGlassEstimates([{...items[2],heightCm:231,glassReferenceId:undefined}],20)[0].reference).toBe(false);
   });
 });
+
+describe("28 December wide facade document fixture",()=>{
+  it("matches exact source sizes, 18 panes, and all 34 grouped profile dimensions",()=>{
+    const items=[
+      {...sample,widthCm:400,heightCm:270,quantity:4,glassReferenceId:"giosafe-4000x2700-3-4+12+4-v1"},
+      {...sample,widthCm:325,heightCm:270,quantity:2,glassReferenceId:"giosafe-3250x2700-3-4+12+4-v1"},
+    ];
+    const lines=buildGlassLinesFromQuoteItems(items,{cutAllowanceMm:20});
+    expect(lines.map(l=>[l.widthMm,l.heightMm,l.quantity])).toEqual([[3844,819,8],[3850,820,4],[3094,819,4],[3100,820,2]]);
+    expect(lines.reduce((sum,l)=>sum+l.widthMm*l.heightMm*l.quantity/1e6,0)).toBeCloseTo(53.033832,6);
+    expect(lines.reduce((sum,l)=>sum+l.quantity,0)).toBe(18);
+    expect(items.map(item=>profileCutPlans(item).map(p=>p.lengths[0]))).toEqual([
+      [3978,3970,2527,2526,1648,1648,1648,839,865,859,822,3811,3816,3816,3822,3822,3939],
+      [3228,3220,2527,2526,1648,1648,1648,839,865,859,822,3061,3066,3066,3072,3072,3189]
+    ]);
+    expect(gioSafeReferenceMatches({...items[0],heightCm:271})).toBe(false);
+    expect(gioSafeReferenceMatches({...items[0],glassColor:"Füme+Şeffaf"})).toBe(false);
+  });
+});

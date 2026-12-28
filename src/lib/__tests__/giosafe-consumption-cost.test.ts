@@ -15,7 +15,7 @@ describe("Gio-Safe financial-only calibrated consumption",()=>{
    expect(plan.netKg).toBeCloseTo(reference.netKg,10);
    expect(plan.wasteKg).toBeCloseTo(reference.wasteKg,10);
    expect(referenceMaterialNetCost(plan,{glass:1625,aluminum:366.74,accessories:6733.90})?.total).toBe(36339.27);
-   expect(Object.keys(plan).sort()).toEqual(["exteriorM2","facades","glassM2","netKg","source","systems","wasteKg"].sort());
+   expect(Object.keys(plan).sort()).toEqual(["exteriorM2","facades","glassM2","netKg","purchasedKg","reusableKg","source","systems","wasteKg"].sort());
  });
  it("estimates only an in-range compatible configuration, preserving total systems and grouping scrap once",()=>{
    const item={...configuration,widthCm:320,heightCm:245,glassColor:"Şeffaf+Füme"};

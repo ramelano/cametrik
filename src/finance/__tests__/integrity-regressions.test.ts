@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accountBalances, accountHasHistory, activeAccounts, partyHasHistory, installmentRemaining, reconcileInstallmentPayments, cashFlow, dueItems, partyBalances, buildOutgoingChequeSettlement, effectiveFinanceEntries, chequeEntryFieldsChanged, isLocked, periodTotals, EMPTY_EXTRAS, type FinanceAccount, type FinanceEntry, type FinanceInstallment, type FinanceTransfer, type FinanceParty, type FinanceBill, type FinanceCheque } from "../model";
+import { accountBalances, accountHasHistory, activeAccounts, partyHasHistory, installmentRemaining, reconcileInstallmentPayments, cashFlow, dueItems, partyBalances, buildOutgoingChequeSettlement, effectiveFinanceEntries, chequeEntryFieldsChanged, isLocked, periodTotals, splitInstallments, EMPTY_EXTRAS, type FinanceAccount, type FinanceEntry, type FinanceInstallment, type FinanceTransfer, type FinanceParty, type FinanceBill, type FinanceCheque } from "../model";
 import { parseMoneyEntry, parseAmount } from "../ui";
 
 const cash:FinanceAccount={id:"cash",name:"Cash",type:"cash",openingBalance:1000,sortOrder:0};
@@ -97,4 +97,36 @@ describe("cash forecast and cheque settlement",()=>{
   expect(chequeEntryFieldsChanged(receipt,{...receipt,customerName:"wrong"})).toBe(true);
   expect(chequeEntryFieldsChanged(receipt,{...receipt,description:"Note"})).toBe(false);
  });
+});
+
+
+describe("vendor opening advance and integer-kuruş installment regression",()=>{
+  it("applies the negative opening supplier balance consistently to remaining bills and forecast",()=>{
+    const advance = {...party,openingBalance:-200};
+    const future={...bill,amount:1000,dueDate:"2027-01-10"};
+    const more={bills:[future],parties:[advance]};
+    expect(partyBalances([advance],[future],[])[0]).toMatchObject({balance:800,openBills:1});
+    expect(dueItems([],[],"2026-12-27",[],more)).toMatchObject([{amount:800,direction:"out"}]);
+    expect(cashFlow([],[],"2026-12-27",6,3,more).find(f=>f.month==="2027-01")?.expectedOut).toBe(800);
+    const newPayment:FinanceEntry={id:"p",kind:"expense",amount:800,date:"2026-12-27",partyId:advance.id};
+    expect(partyBalances([advance],[future],[newPayment])[0]).toMatchObject({balance:0,openBills:0});
+    expect(dueItems([],[newPayment],"2026-12-27",[],more)).toEqual([]);
+    const oldDebt={...party,openingBalance:200};
+    const payment:FinanceEntry={...newPayment,amount:300};
+    expect(partyBalances([oldDebt],[future],[payment])[0].balance).toBe(900);
+    expect(dueItems([],[payment],"2026-12-27",[],{bills:[future],parties:[oldDebt]})[0].amount).toBe(900);
+    const excess={...party,openingBalance:-1200};
+    expect(partyBalances([excess],[future],[])[0]).toMatchObject({balance:-200,openBills:0});
+    expect(dueItems([],[],"2026-12-27",[],{bills:[future],parties:[excess]})).toEqual([]);
+  });
+  it("never introduces a kuruş imbalance from binary floating point before splitting",()=>{
+    expect(splitInstallments(1.16,2,"2027-01-31").map(p=>p.amount)).toEqual([0.58,0.58]);
+    expect(splitInstallments(1000,3,"2027-01-31").map(p=>p.amount)).toEqual([333.33,333.33,333.34]);
+    for(let cents=1;cents<1871;cents+=13)for(let n=1;n<=30;n++){
+      const amounts=splitInstallments(cents/100,n,"2027-01-01").map(p=>Math.round(p.amount*100));
+      expect(amounts.reduce((a,b)=>a+b,0)).toBe(cents);
+      expect(amounts[0]).toBe(Math.floor(cents/n));
+      expect(amounts.slice(0,-1).every(v=>v===amounts[0])).toBe(true);
+    }
+  });
 });

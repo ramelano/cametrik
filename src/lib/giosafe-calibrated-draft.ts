@@ -1,4 +1,4 @@
-// Empirical preview fitted exclusively to the seven user-provided Winnice
+// Empirical preview fitted exclusively to the nine user-provided Winnice
 // document configurations. NOT a manufacturer's certified cutting formula.
 // Never use this module's output to mark dimensions verified or issue an order.
 import { GIOSAFE_REFERENCE_PROFILES, type GioSafeReferenceItem } from "./giosafe-reference";
@@ -33,7 +33,7 @@ export function calibratedGioSafeDraft(item:GioSafeReferenceItem):GioSafeCalibra
   const lengths=[w-22,w-30,h-173,h-174,upper+middle+10,upper+middle+10,upper+middle+10,upper+20,upper+46,middle+40,bottom+2,w-189,w-184,w-184,w-178,w-178,w-61];
   if(glass.some(x=>x.widthMm<=0||x.heightMm<=0)||lengths.some(x=>!Number.isSafeInteger(x)||x<=0))return;
   const profiles=GIOSAFE_REFERENCE_PROFILES.map(([code,name,,perSystem],i)=>[code,name,lengths[i],perSystem] as const);
-  const insideObservedRange=w>=2800&&w<=3500&&h>=2200&&h<=2800;
+  const insideObservedRange=(w>=2800&&w<=3500&&h>=2200&&h<=2800)||(w===4000&&h===2700);
   const remainderObserved=[0,1,2].includes(remainder);
   const warning="Winnice belge örneklerinden türetilen tahmin; kesin kesim ölçüsü değildir. "
     +(!insideObservedRange?"Gözlenen ölçü aralığı dışında. ":"")

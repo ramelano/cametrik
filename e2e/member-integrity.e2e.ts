@@ -475,6 +475,7 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.items?.map((i:any)=>i.unitPrice))).toEqual([10000,20000]);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.costEstimate)).toBeNull();
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.pricingPolicy)).toBe("decimal-v1");
   const finalCustomers=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
   expect(finalCustomers.filter((c:any)=>c.name==="QA Yeni")).toHaveLength(1);
 });
@@ -646,4 +647,20 @@ test("4000 mm Gio-Safe without catalogue keeps sales but does not invent materia
   await pricing.getByLabel(/Yalnız satış fiyatıyla ilerle/).check();
   await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA GENIS MALIYET")?.costEstimate)).toBeNull();
+});
+
+test("exact decimal pricing in new records and historic rounding in old records agree across the form card and PDF",async({page})=>{
+  const item={...facade(2),widthCm:100,heightCm:102.5,quantity:1,unitPrice:10500};
+  const old={id:"round-old",orderCode:"ROUND-OLD",customerName:"QA OLD",status:"pending",date,projectTitle:"QA",vatIncluded:true,vatRate:20,discountPercent:0,items:[item]};
+  const newer={...old,id:"round-new",orderCode:"ROUND-NEW",customerName:"QA NEW",pricingPolicy:"decimal-v1"};
+  await seed(page,{"marhlab.tenant.qa.quotes":[old,newer]});
+  await page.goto("/#/member/pending");
+  for(const [code,total,net] of [["ROUND-OLD","12.914","10.762"],["ROUND-NEW","12.916","10.763"]]){
+    const card=page.locator("article").filter({hasText:code});
+    await expect(card.locator(".ml-record-total")).toContainText(total);
+    await card.getByRole("button",{name:"Teklif PDF",exact:true}).click();
+    await expect(page.locator("#a4-print-root")).toContainText(net);
+    await expect(page.locator("#a4-print-root")).toContainText(total);
+    await page.goBack();
+  }
 });

@@ -390,3 +390,21 @@ describe("actual Gio-Safe cut verification",()=>{
     expect(reviewGlassDocumentLine(order,{...order.lines[0],widthMm:3095},refQuote,20)).toBeNull();
   });
 });
+
+
+describe("glass payable VAT range",()=>{
+  it("preserves explicit valid VAT rates and does not allow corrupted rates to create negative or inflated debt",()=>{
+    const base=sampleOrder({vatEnabled:true,unitPriceOverride:1000,lines:[emptyGlassLine({widthMm:1000,heightMm:1000,quantity:1})]});
+    for(const bad of [-100,-1,101,Infinity,NaN,null,""]){
+      const order={...base,vatRate:bad as number};
+      expect(normalizeGlassOrder(order).vatRate).toBe(20);
+      expect(calcGlassOrderCost(order,[])).toMatchObject({subtotal:1000,vatAmount:200,payable:1200});
+    }
+    for(const rate of [0,1,10,20,100]){
+      const order={...base,vatRate:rate};
+      expect(normalizeGlassOrder(order).vatRate).toBe(rate);
+      expect(calcGlassOrderCost(order,[]).payable).toBe(1000+10*rate);
+    }
+    expect(calcGlassOrderCost({...base,vatEnabled:false,vatRate:20},[]).payable).toBe(1000);
+  });
+});
