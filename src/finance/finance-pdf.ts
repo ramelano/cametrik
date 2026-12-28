@@ -1,6 +1,6 @@
 import { amountInWords, safeName, type ReceiptDoc, type StatementDoc, type TableDoc } from "./exports";
 import { A4_CANVAS_WIDTH, A4_CANVAS_HEIGHT, buildPdfFromJpegPages, type JpegPdfPage } from "../lib/glass-order-pdf";
-import { documentPalette, DOCUMENT_FONT, drawDocumentAntet, drawDocumentFooter, loadDocumentLogo } from "../lib/document-style";
+import { documentPalette, DOCUMENT_FONT, drawDocumentAntet, drawDocumentFooter, loadDocumentLogo, type DocumentFirm } from "../lib/document-style";
 import { captureCanvasText } from "../lib/pdf-text-layer";
 import type { Cell } from "../lib/xlsx";
 export type FinancePdfRequest = {kind:"table";name:string;doc:TableDoc}|{kind:"statement";name:string;doc:StatementDoc}|{kind:"receipt";name:string;doc:ReceiptDoc};
@@ -72,8 +72,13 @@ export function financePdfPagePlan(sections:FinanceSection[],availableWidth:numb
   flush();return pages;
 }
 
+export type SectionPdfContent = {firm:DocumentFirm;title:string;code:string;date:string;landscape:boolean;sections:FinanceSection[]};
 export async function generateFinancePdf(request:FinancePdfRequest):Promise<File>{
-  const d=financePdfContent(request),W=d.landscape?A4_CANVAS_HEIGHT:A4_CANVAS_WIDTH,H=d.landscape?A4_CANVAS_WIDTH:A4_CANVAS_HEIGHT,M=65,top=230,bottom=H-112;
+  return generateSectionPdf(financePdfContent(request),request.name);
+}
+/** Shared, branded, accessible-text table document generation. */
+export async function generateSectionPdf(d:SectionPdfContent,filename:string):Promise<File>{
+  const W=d.landscape?A4_CANVAS_HEIGHT:A4_CANVAS_WIDTH,H=d.landscape?A4_CANVAS_WIDTH:A4_CANVAS_HEIGHT,M=65,top=230,bottom=H-112;
   const measureCanvas=document.createElement("canvas"),measureCtx=measureCanvas.getContext("2d");if(!measureCtx)throw new Error("PDF çizilemedi.");
   measureCtx.font=`700 23px ${DOCUMENT_FONT}`;const plan=financePdfPagePlan(d.sections,W-2*M,bottom-top,t=>measureCtx.measureText(t).width);if(!plan.length||plan.length>100)throw new Error("Rapor aralığını daraltın; eksik belge oluşturulmadı.");
   const pages:JpegPdfPage[]=[],p=documentPalette(d.firm.brandColor),logo=await loadDocumentLogo(d.firm.logoUrl);
@@ -91,5 +96,5 @@ export async function generateFinancePdf(request:FinancePdfRequest):Promise<File
     const bytes=await new Promise<Uint8Array>((resolve,reject)=>canvas.toBlob(async b=>{if(!b)return reject(new Error("PDF sayfası hazırlanamadı."));try{resolve(new Uint8Array(await b.arrayBuffer()));}catch(e){reject(e);}},"image/jpeg",0.93));
     pages.push({bytes,width:W,height:H,landscape:d.landscape,textRuns:runs});canvas.width=0;canvas.height=0;
   }
-  return new File([new Uint8Array(buildPdfFromJpegPages(pages))],safeName(request.name)+".pdf",{type:"application/pdf"});
+  return new File([new Uint8Array(buildPdfFromJpegPages(pages))],safeName(filename)+".pdf",{type:"application/pdf"});
 }

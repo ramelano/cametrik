@@ -2,6 +2,7 @@
 import { gioSafeConsumptionPlan, gioSafeFinancialDraft, type GioSafeConsumptionSettings } from "./giosafe-consumption-cost";
 import { getGioSafeCatalogRow, getGioSafeCalibratedProfileRate, getGioSafeGlassRate, getGioSafeUniformProfileRate, isGioSafeFinish, type GioSafePriceCatalog, type GioSafeFinish } from "./giosafe-price-catalog";
 import type { GioSafeReferenceItem } from "./giosafe-reference";
+import {gioSafeEquipmentCost,normalizeGioSafeProcurement,procurementUpliftPct,type GioSafeProcurement} from "./giosafe-procurement";
 
 const money=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
 export type GioSafeAccessoryBasis = "catalog-rows"|"allowance";
@@ -46,12 +47,22 @@ export function automaticGioSafeCost(
   catalog:GioSafePriceCatalog|null|undefined,
   /** Separately evidenced and editable historical budget per complete system. */
   accessoryNetPerSystem:number|null|undefined,
+  procurement?:GioSafeProcurement,
 ){
   const plan=gioSafeConsumptionPlan(items,{...options,allowBroadFinancialEstimate:true});
   if(!plan)return {plan:null,cost:null,reason:"geometry" as const};
   if(!catalog)return {plan,cost:null,reason:"catalog" as const};
   const accessoryEstimate=estimateGioSafeAccessories(items,catalog,accessoryNetPerSystem);
   if(!accessoryEstimate)return {plan,cost:null,reason:"accessories" as const};
+  // Old snapshots can still be read. A new selection must be complete and
+  // every chosen piece explicitly priced. The historical accessory budget
+  // is from the motorless kit/fitil/conta reference, not an actual motor.
+  const selection=normalizeGioSafeProcurement(procurement);
+  const equipment=selection?gioSafeEquipmentCost(items,catalog,selection):undefined;
+  if(procurement!==undefined&&(!selection||!equipment))return {plan,cost:null,reason:"equipment" as const};
+  const procurementTermMonths=selection?.termMonths??0;
+  const procurementUpliftPctValue=procurementUpliftPct(selection);
+  const factor=1+procurementUpliftPctValue/100;
   let glass=0,usedReverseGlassRate=false,usedFinishProxy=false;
   const finishes=new Map<GioSafeFinish,GioSafeReferenceItem[]>();
   for(const item of items){
@@ -72,7 +83,7 @@ export function automaticGioSafeCost(
     const area=draft.glass.reduce((sum,row)=>sum+row.widthMm*row.heightMm*row.perSystem*Number(item.quantity)/1e6,0);
     glass+=area*glassRate;
   }
-  let aluminum=0,scrap=0;
+  let aluminum=0,scrap=0,fullStockAluminum=0;
   for(const [finish,group] of finishes){
     let rate=getGioSafeCalibratedProfileRate(catalog,finish)?.netUnitPrice;
     if(rate===undefined&&finish!=="Antrasit Gri"){
@@ -82,11 +93,19 @@ export function automaticGioSafeCost(
     if(rate===undefined||!Number.isFinite(rate)||rate<=0)return {plan,cost:null,reason:"aluminum" as const};
     const groupPlan=finishes.size===1?plan:gioSafeConsumptionPlan(group,{...options,allowBroadFinancialEstimate:true});
     if(!groupPlan)return {plan,cost:null,reason:"geometry" as const};
-    aluminum+=groupPlan.netKg*rate;scrap+=groupPlan.wasteKg*rate;
+    aluminum+=groupPlan.netKg*rate;scrap+=groupPlan.wasteKg*rate;fullStockAluminum+=groupPlan.purchasedKg*rate;
   }
-  glass=money(glass);aluminum=money(aluminum);scrap=money(scrap);
-  const accessories=accessoryEstimate.total;
-  const total=money(glass+aluminum+scrap+accessories);
-  if(![glass,aluminum,scrap,accessories,total].every(n=>Number.isFinite(n)&&n>=0)||total<=0||total>Number.MAX_SAFE_INTEGER/100)return {plan,cost:null,reason:"geometry" as const};
-  return {plan,cost:{glass,aluminum,scrap,accessories,total},reason:null,usedReverseGlassRate,usedFinishProxy,accessoryBasis:accessoryEstimate.basis};
+  glass=money(glass);aluminum=money(aluminum*factor);scrap=money(scrap*factor);
+  const accessories=money(accessoryEstimate.total*factor);
+  // The 12-month reference documents accessory/profiles/scrap uplift. Motor and
+  // remote terms are not evidenced by that report: keep their confirmed net
+  // catalogue rate rather than inventing a supplier surcharge.
+  const motor=equipment?.motor??0,remote=equipment?.remote??0;
+  fullStockAluminum=money(fullStockAluminum*factor);
+  const total=money(glass+aluminum+scrap+accessories+motor+remote);
+  const fullStockTotal=money(glass+fullStockAluminum+accessories+motor+remote);
+  if(![glass,aluminum,scrap,accessories,motor,remote,total,fullStockAluminum,fullStockTotal].every(n=>Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER/100)||total<=0)return {plan,cost:null,reason:"geometry" as const};
+  return {plan,cost:{glass,aluminum,scrap,accessories,motor,remote,total,procurementTermMonths,procurementUpliftPct:procurementUpliftPctValue,
+    motorQuantity:equipment?.motorQuantity??0,remoteQuantity:equipment?.remoteQuantity??0,
+    netKg:plan.netKg,wasteKg:plan.wasteKg,reusableKg:plan.reusableKg,purchasedKg:plan.purchasedKg,fullStockAluminum,fullStockTotal},reason:null,usedReverseGlassRate,usedFinishProxy,accessoryBasis:accessoryEstimate.basis};
 }

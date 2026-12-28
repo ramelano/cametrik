@@ -9,7 +9,7 @@ import { isGioSafeFinish } from "./giosafe-price-catalog";
 import type { MaterialConsumption } from "./reference-material-report";
 
 export type GioSafeConsumptionSettings = {kerfMm?:number;trimTotalMm?:number;maxScrapLengthMm?:number;allowShortHeightExtrapolation?:boolean;allowBroadFinancialEstimate?:boolean};
-export type GioSafeConsumption = MaterialConsumption & {source:"giosafe-calibrated"|"giosafe-extrapolated";exteriorM2:number;systems:number;facades:number};
+export type GioSafeConsumption = MaterialConsumption & {source:"giosafe-calibrated"|"giosafe-extrapolated";exteriorM2:number;systems:number;facades:number;purchasedKg:number;reusableKg:number};
 const MAX_SYSTEMS = 500;
 
 /** Strict default: observed 2800–3500 × 2200–2800 mm rectangle.
@@ -30,7 +30,7 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
   const kerfMm=options.kerfMm??3,trimTotalMm=options.trimTotalMm??20,maxScrapLengthMm=options.maxScrapLengthMm??300;
   if(![kerfMm,trimTotalMm,maxScrapLengthMm].every(n=>Number.isFinite(n)&&n>=0)||kerfMm>20||trimTotalMm>160||maxScrapLengthMm>2000)return null;
   const grouped=new Map<string,{stockMm:number;kgPerMm:number;lengths:number[]}>();
-  let glassM2=0,netKg=0,wasteKg=0,exteriorM2=0,systems=0,extrapolated=false;
+  let glassM2=0,netKg=0,wasteKg=0,purchasedKg=0,reusableKg=0,exteriorM2=0,systems=0,extrapolated=false;
   for(const item of items){
     const count=Number(item.quantity);
     if(!Number.isSafeInteger(count)||count<1||systems+count>MAX_SYSTEMS)return null;
@@ -49,6 +49,7 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
     const glassTotal=draft.glass.reduce((sum,row)=>sum+row.perSystem,0);
     if(glassTotal!==3)return null;
     const manual=manualCutListStatus(item);
+    if(manual.state==="stale")return null;
     if(manual.state==="verified"){
       // Verified custom profile measurements may differ. Do not overwrite the
       // artisan's geometry with an inferred estimate.
@@ -77,9 +78,10 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
     if(optimized.unplaced.length||Math.abs(optimized.used+optimized.waste+optimized.reusable-optimized.purchased)>0.001)return null;
     netKg+=optimized.used*group.kgPerMm;
     wasteKg+=optimized.waste*group.kgPerMm;
+    purchasedKg+=optimized.purchased*group.kgPerMm;reusableKg+=optimized.reusable*group.kgPerMm;
   }
   if(![glassM2,netKg,exteriorM2].every(n=>Number.isFinite(n)&&n>0)||!Number.isFinite(wasteKg)||wasteKg<0)return null;
-  return {source:extrapolated?"giosafe-extrapolated":"giosafe-calibrated",glassM2,netKg,wasteKg,exteriorM2,systems,facades:items.length};
+  return {source:extrapolated?"giosafe-extrapolated":"giosafe-calibrated",glassM2,netKg,wasteKg,purchasedKg,reusableKg,exteriorM2,systems,facades:items.length};
 }
 
 /** Enter an explicit net rate without thousands separators; accepts TR comma
@@ -96,8 +98,12 @@ export function parseExplicitNetRate(value:string):number|null {
  * Short-height cases also require explicit opt-in and transfer; no silent old
  * rate just because a financial-only extrapolation is available. */
 export function gioSafeRequiresExplicitMaterial(items:readonly GioSafeReferenceItem[],options:GioSafeConsumptionSettings={}):boolean {
+  // Newly evidenced 4000 mm reference validates geometry, not the legacy
+  // area-price tariff. Without a catalogue, wide openings still need a real
+  // material total rather than an unsupported slope.
+  const hasWide=items.some(item=>item.seriesId==="giosafe-giyotin"&&Number(item.widthCm)>350);
   return items.some(item=>item.seriesId==="giosafe-giyotin") &&
-    !gioSafeConsumptionPlan(items,{...options,allowShortHeightExtrapolation:false,allowBroadFinancialEstimate:false});
+    (hasWide||!gioSafeConsumptionPlan(items,{...options,allowShortHeightExtrapolation:false,allowBroadFinancialEstimate:false}));
 }
 
 export function gioSafeUnsupportedDimensions(items:readonly GioSafeReferenceItem[]):string[] {

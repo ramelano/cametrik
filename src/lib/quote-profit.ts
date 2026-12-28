@@ -1,6 +1,7 @@
 // Teklif kartları için tahmini maliyet / net kazanç. Satış tutarı mevcut teklif toplamıdır.
 
 import { applyScrapRate, calcLaborCost, type WorkshopSettings, type LaborKind } from "./workshop-settings";
+import {calcQuoteLaborTotal,type QuoteRoundingPolicy} from "./pricing";
 
 export type QuoteCostItem = {
   widthCm?: number | string;
@@ -30,7 +31,7 @@ export function estimateItemCostPerM2(item: QuoteCostItem, series: SeriesCost[],
   return found.baseCostPerM2 + glassBase + glassExtra + motorExtra + aluminumCost * 0.15 + glassPriceAdjustment;
 }
 
-export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind }) {
+export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind;pricingPolicy?:QuoteRoundingPolicy }) {
   const list = Array.isArray(items) ? items : [];
   let area = 0;
   let material = 0;
@@ -45,11 +46,15 @@ export function estimateQuoteCost(items: QuoteCostItem[], series: SeriesCost[], 
     mtul += ((w + h) * 2 * q) / 100;
   }
   const withScrap = applyScrapRate(material, opts.workshop.scrapRatePct);
-  const labor = calcLaborCost(opts.workshop, opts.laborKind ?? "install", area, mtul);
+  const kind=opts.laborKind??"install";
+  const laborRate=kind==="knockdown"?opts.workshop.knockdownLaborPerM2:opts.workshop.installLaborPerM2;
+  const meterRate=kind==="knockdown"?opts.workshop.knockdownLaborPerMtul:opts.workshop.installLaborPerMtul;
+  const legacyLabor=calcLaborCost(opts.workshop,kind,area,mtul);
+  const labor=opts.pricingPolicy==="decimal-v1"?calcQuoteLaborTotal(list,laborRate,meterRate)??legacyLabor:legacyLabor;
   return { areaM2: Math.round(area * 100) / 100, material: Math.round(material), scrap: withScrap - Math.round(material), labor, totalCost: withScrap + labor };
 }
 
-export function estimateQuoteProfit(saleTotal: number, items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind }) {
+export function estimateQuoteProfit(saleTotal: number, items: QuoteCostItem[], series: SeriesCost[], opts: { aluminumKgPrice: number; glassPricePerM2: number; workshop: WorkshopSettings; laborKind?: LaborKind;pricingPolicy?:QuoteRoundingPolicy }) {
   const cost = estimateQuoteCost(items, series, opts);
   const sale = Math.max(0, Number(saleTotal) || 0);
   const net = Math.round(sale - cost.totalCost);

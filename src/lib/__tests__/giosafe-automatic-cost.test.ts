@@ -15,11 +15,12 @@ const catalog:GioSafePriceCatalog={version:1,currency:"TRY",sourceDate:"2026-01-
 const series=[{id:"giosafe-giyotin",mechType:"giyotin",baseCostPerM2:8400,weightPerM2:5.6}];
 const settings={workshop:DEFAULT_WORKSHOP_SETTINGS,travelCost:0,teamSize:2,workDays:1,dailyAllowance:1500,glassPricePerM2:850,aluminumKgPrice:450,requiresExplicitMaterial:true};
 describe("broad financial-only Gio-Safe estimate",()=>{
-  it("handles the exact 60.75 m² combined case without a production reference",()=>{
-    expect(gioSafeConsumptionPlan(items)).toBeNull();
-    expect(matchingGioSafeReference(item)).toBeUndefined();
+  it("handles the exact 60.75 m² combined case without selecting a production reference",()=>{
+    expect(gioSafeConsumptionPlan(items)).toMatchObject({exteriorM2:60.75,systems:6});
+    expect(matchingGioSafeReference(item)?.id).toBe("giosafe-4000x2700-3-4+12+4-v1");
+    expect("glassReferenceId" in item).toBe(false);
     const result=automaticGioSafeCost(items,{},catalog,100);
-    expect(result.plan).toMatchObject({source:"giosafe-extrapolated",exteriorM2:60.75,systems:6});
+    expect(result.plan).toMatchObject({source:"giosafe-calibrated",exteriorM2:60.75,systems:6});
     expect(result.cost?.accessories).toBe(600);
     expect(result.cost!.total).toBeGreaterThan(600);
     expect(result.usedReverseGlassRate).toBe(true);

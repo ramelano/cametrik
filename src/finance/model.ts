@@ -503,8 +503,10 @@ export function dueItems(installments: FinanceInstallment[], entries: FinanceEnt
 }
 export function splitInstallments(total: number, count: number, firstDate: string) {
   const n = Math.max(1, Math.min(60, Math.floor(count)));
-  const base = Math.floor((total / n) * 100) / 100;
-  return Array.from({ length: n }, (_, i) => ({ amount: i === n - 1 ? round2(total - base * (n - 1)) : base, dueDate: addMonths(firstDate, i) }));
+  // Work in integer kuruş; flooring a binary float can turn 0.58 into 0.57.
+  const cents = Math.round(total * 100);
+  const base = Math.floor(cents / n);
+  return Array.from({ length: n }, (_, i) => ({ amount: (i === n - 1 ? cents - base * (n - 1) : base) / 100, dueDate: addMonths(firstDate, i) }));
 }
 
 // ------------------------------ Tekrarlayan giderler ------------------------------
@@ -607,7 +609,9 @@ export function billPayments(bills: FinanceBill[], entries: FinanceEntry[], part
     const sign = k === "expense" || k === "adjustment_out" ? 1 : k === "income" || k === "adjustment_in" || k === "refund" ? -1 : 0;
     pool.set(e.partyId, (pool.get(e.partyId) || 0) + sign * a);
   }
-  for (const p of parties) if (pool.has(p.id) && Number(p.openingBalance) > 0) pool.set(p.id, pool.get(p.id)! - Number(p.openingBalance));
+  // Positive opening debt consumes existing payments before bills; a negative opening
+  // balance is a vendor advance and must reduce upcoming bill dues even with no new payment.
+  for (const p of parties) pool.set(p.id, (pool.get(p.id) || 0) - (Number(p.openingBalance) || 0));
   const sorted = bills.filter((b) => !b.isDeleted).sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
   for (const b of sorted) {
     const avail = Math.max(0, pool.get(b.partyId) || 0);

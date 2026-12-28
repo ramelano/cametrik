@@ -52,9 +52,11 @@ import { EXTRA_TABLES, entryFromRow, extrasFromSnapshot, mergeCloudWithLocal } f
 import { createReceiptApi } from "./finance/receipts";
 import "./finance/finance.css";
 import { friendlyErrorMessage } from "./lib/friendly-error";
-import { calcQuoteTotals as calcQuoteTotalsPure, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
+import { calcQuoteTotals as calcQuoteTotalsPure, calcQuoteLineTotal, calcQuoteLaborTotal, resolveQuoteRoundingPolicy, type QuoteRoundingPolicy, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
 import { studioProfit, readCostEstimate, costSignature, planStudioTargetPrices } from "./lib/studio-profit";
 import { automaticGioSafeCost } from "./lib/giosafe-automatic-cost";
+import {DEFAULT_GIOSAFE_PROCUREMENT,normalizeGioSafeProcurement,type GioSafeProcurement} from "./lib/giosafe-procurement";
+import {GioSafeProcurementFields} from "./components/GioSafeProcurementFields";
 import { gioSafeRequiresExplicitMaterial } from "./lib/giosafe-consumption-cost";
 import { applyProfitMargin, calcLaborCost, type LaborKind, nextProjectCode, normalizeWorkshopSettings, profitPctForTier, readWorkshopSettings, writeWorkshopSettings, type ProfitTier, type WorkshopSettings } from "./lib/workshop-settings";
 import { estimateItemCostPerM2, quoteMatchesSearch, quoteMatchesSystem } from "./lib/quote-profit";
@@ -85,6 +87,8 @@ import "./customer-first.css";
 import { formatTabBadge } from "./lib/quote-badge";
 import { generateQuotePdf, printQuoteFallback } from "./lib/quote-pdf";
 import { PreparedPdfActions } from "./components/PreparedPdfActions";
+import { ProjectDocumentDialog } from "./components/ProjectDocumentDialog";
+import type { ProjectDocumentKind } from "./lib/project-documents";
 import { A4PreviewFit } from "./components/A4PreviewFit";
 import { readQuoteDeliveryDate, stripPackedDeliveryDate, unpackQuoteDeliveryDate, withQuoteDeliveryDate } from "./lib/quote-schedule";
 import { DEFAULT_MEMBER_THEME, normalizeMemberTheme, applyOpaqueAppearance } from "./lib/member-theme";
@@ -2052,6 +2056,8 @@ export default function App() {
   const [quoteTerms, setQuoteTerms] = useState(firmSettings.termsTemplate);
 
   const [pdfQuote, setPdfQuote] = useState(null);
+  const [projectDoc,setProjectDoc] = useState<{kind:ProjectDocumentKind;quoteId:string}|null>(null);
+  useEffect(()=>{setProjectDoc(null);},[memberTab,firmSettings.username,viewMode]);
   const [pdfIncludePage2, setPdfIncludePage2] = useState(false);
   const [pdfShowWatermark, setPdfShowWatermark] = useState(true);
   const [pdfShowUnitPrices, setPdfShowUnitPrices] = useState(true);
@@ -2156,6 +2162,7 @@ export default function App() {
     return () => { stop(); window.clearInterval(poll); };
   }, [viewMode, activeTenantUsername, firmSettings.username]);
   const [travelCost, setTravelCost] = useState(0);
+  const [procurement,setProcurement]=useState<GioSafeProcurement|undefined>(DEFAULT_GIOSAFE_PROCUREMENT);
   const [teamSize, setTeamSize] = useState(2);
   const [workDays, setWorkDays] = useState(1);
   const [materialCostOverride, setMaterialCostOverride] = useState<number | null>(null);
@@ -2510,10 +2517,11 @@ export default function App() {
     }
   };
 
+  const studioPricingPolicy:QuoteRoundingPolicy=editingQuoteId?resolveQuoteRoundingPolicy(quotes.find(q=>String(q.id)===String(editingQuoteId))?.pricingPolicy):"decimal-v1";
   const currentDraftItem = useMemo(() => {
     const areaM2 =
       ((Number(widthCm) || 0) * (Number(heightCm) || 0) * (Number(quantity) || 1)) / 10000;
-    const total = Math.round(areaM2 * (Number(customUnitPrice) || 0));
+    const total = calcQuoteLineTotal({widthCm:Number(widthCm)||0,heightCm:Number(heightCm)||0,quantity:Number(quantity)||1,unitPrice:Number(customUnitPrice)||0},studioPricingPolicy);
     const glassLabelObj = GLASS_OPTIONS.find((g) => g.id === glassType);
     const item = {
       id: "draft-current",
@@ -2553,6 +2561,7 @@ export default function App() {
     aluminumColor,
     motorized,
     customUnitPrice,
+    studioPricingPolicy,
     glassReferenceId,
     basketItems,
     editingItemId,
@@ -2571,7 +2580,7 @@ export default function App() {
     selectedArchiveCustomerId: selectedArchiveCustomer?.id || "", selectedCategory, facadeName, selectedSeriesId, widthCm, heightCm,
     panels, openingDirection, angleDeg, quantity, glassType, glassColor, aluminumColor, motorized, customUnitPrice, glassReferenceId, basketItems,
     discountPercent, vatIncluded, showValidity, validityDays, quoteTerms, siteCity, travelCost, teamSize, workDays, profitTier,
-    targetProfit, targetProfitPct, priceMode, siteMode, laborKind, materialCostOverride, materialOverrideGeometry, refreshCostEstimate, saleOnlyCostGeometry };
+    targetProfit, targetProfitPct, priceMode, siteMode, laborKind, procurement, materialCostOverride, materialOverrideGeometry, refreshCostEstimate, saleOnlyCostGeometry };
   const draftSignature = JSON.stringify(draftValues);
   if (draftBaselineRef.current === null) draftBaselineRef.current = draftSignature;
   const draftIsDirty = draftBaselineRef.current !== draftSignature;
@@ -2581,7 +2590,7 @@ export default function App() {
   const restoreDraftFields = (values: Record<string, any>) => {
     setStudioStep(0); setStudioPreview(false);
     setQuoteValidationMode(null);setSaleOnlyCostGeometry("");
-    setGlassReferenceId(""); setTargetProfitPct(30); setOrderCodeAutomatic(values.orderCodeAutomatic===true);
+    setGlassReferenceId(""); setTargetProfitPct(30); setProcurement(normalizeGioSafeProcurement(values.procurement)); setOrderCodeAutomatic(values.orderCodeAutomatic===true);
     const setters: Record<string, (value: any) => void> = { editingQuoteId: setEditingQuoteId, editingItemId: setEditingItemId, orderCode: setOrderCode,
       projectTitle: setProjectTitle, customerName: setCustomerName, customerPhone: setCustomerPhone, customerAddress: setCustomerAddress,
       selectedCategory: setSelectedCategory, facadeName: setFacadeName, selectedSeriesId: setSelectedSeriesId, widthCm: setWidthCm,
@@ -2606,7 +2615,7 @@ export default function App() {
       glassColor: "Şeffaf+Füme", aluminumColor: "Antrasit Gri", motorized: system.mechType === "giyotin", customUnitPrice: system.defaultUnitPrice,
       basketItems: [], discountPercent: 0, vatIncluded: workshopSettings.vatOnProjects, showValidity: true, validityDays: 7,
       quoteTerms: firmSettings.termsTemplate, siteCity: firmSettings.cityTariffs?.[0]?.city || "Merkez", travelCost: 0, teamSize: 2,
-      workDays: 1, profitTier: "retail", targetProfit: 0, targetProfitPct: 30, priceMode: "unit", siteMode: false, laborKind: "install", materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false, saleOnlyCostGeometry:"" });
+      workDays: 1, profitTier: "retail", targetProfit: 0, targetProfitPct: 30, priceMode: "unit", siteMode: false, laborKind: "install", procurement:DEFAULT_GIOSAFE_PROCUREMENT, materialCostOverride: null, materialOverrideGeometry: "", refreshCostEstimate: false, saleOnlyCostGeometry:"" });
     const archiveMatch=prefillCustomer?.id ? customers.find(c=>c.id===prefillCustomer.id) :
       prefillCustomer?.name ? customers.find(c=>customerNameKey(c.name)===customerNameKey(prefillCustomer.name)) : null;
     setSelectedArchiveCustomer(archiveMatch || null);
@@ -2760,9 +2769,9 @@ export default function App() {
     } catch (error) { if (target && !target.closed) target.close(); showToast("İmalat formu hazırlanamadı. Ölçüleri kontrol edip tekrar deneyin."); }
     finally { setManufacturingBusy(false); }
   };
-  const calcQuoteTotals = (items, discount = 0, vat = false) => calcQuoteTotalsPure(items, discount, vat, firmSettings.vatRate);
+  const calcQuoteTotals = (items, discount = 0, vat = false) => calcQuoteTotalsPure(items, discount, vat, firmSettings.vatRate, studioPricingPolicy);
 
-  const quoteTotalsOf = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, resolveQuoteVatRate(q?.vatRate, firmSettings.vatRate));
+  const quoteTotalsOf = (q) => calcQuoteTotalsPure(Array.isArray(q?.items) ? q.items : [], q?.discountPercent, q?.vatIncluded, resolveQuoteVatRate(q?.vatRate, firmSettings.vatRate),resolveQuoteRoundingPolicy(q?.pricingPolicy));
   const quoteTotal = (q) => quoteTotalsOf(q).grandTotal;
   const openGlassOrderFromQuote = (quote) => {
     if (!quote?.id) return;
@@ -2789,8 +2798,8 @@ export default function App() {
 
   const studioVatRate = resolveQuoteVatRate(quotes.find(q => q.id === editingQuoteId)?.vatRate, firmSettings.vatRate);
   const financialSummary = useMemo(() => {
-    return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, studioVatRate);
-  }, [effectiveItems, discountPercent, vatIncluded, studioVatRate]);
+    return calcQuoteTotalsPure(effectiveItems, discountPercent, vatIncluded, studioVatRate,studioPricingPolicy);
+  }, [effectiveItems, discountPercent, vatIncluded, studioVatRate,studioPricingPolicy]);
 
   const estimateSettings = {
     glassPricePerM2: Number(firmSettings.glassPricePerM2 ?? 850),
@@ -2799,10 +2808,11 @@ export default function App() {
   };
   const consumptionOptions={kerfMm:workshopSettings.sawKerfMm,trimTotalMm:workshopSettings.profileTrimTotalMm??20,maxScrapLengthMm:workshopSettings.maxScrapLengthMm};
   const hasGioSafe=effectiveItems.some(item=>item.seriesId==="giosafe-giyotin");
-  const autoGioSafe=useMemo(()=>hasGioSafe&&currentGioSafeCatalog?automaticGioSafeCost(effectiveItems,consumptionOptions,currentGioSafeCatalog,currentGioSafeCatalog.accessoryMotorAllowance?.netPerSystem):null,[effectiveItems,currentGioSafeCatalog,hasGioSafe,consumptionOptions.kerfMm,consumptionOptions.trimTotalMm,consumptionOptions.maxScrapLengthMm]);
+  const activeProcurement=hasGioSafe?procurement:undefined;
+  const autoGioSafe=useMemo(()=>hasGioSafe&&currentGioSafeCatalog&&activeProcurement?automaticGioSafeCost(effectiveItems,consumptionOptions,currentGioSafeCatalog,currentGioSafeCatalog.accessoryMotorAllowance?.netPerSystem,activeProcurement):null,[effectiveItems,currentGioSafeCatalog,hasGioSafe,activeProcurement,consumptionOptions.kerfMm,consumptionOptions.trimTotalMm,consumptionOptions.maxScrapLengthMm]);
   const requiresGioSafeMaterial=hasGioSafe&&(isSupabaseConfigured||!!currentGioSafeCatalog||gioSafeRequiresExplicitMaterial(effectiveItems,consumptionOptions));
   const catalogMaterial=autoGioSafe?.cost&&autoGioSafe.plan?{...autoGioSafe.cost,extrapolated:autoGioSafe.plan.source==="giosafe-extrapolated",usedReverseGlassRate:"usedReverseGlassRate" in autoGioSafe&&!!autoGioSafe.usedReverseGlassRate,usedFinishProxy:"usedFinishProxy" in autoGioSafe&&!!autoGioSafe.usedFinishProxy,accessoryBasis:"accessoryBasis" in autoGioSafe?autoGioSafe.accessoryBasis:undefined}:null;
-  const materialGeometry = (items) => costSignature(items, { travelCost: 0, teamSize: 0, workDays: 0 });
+  const materialGeometry = (items,p:GioSafeProcurement|undefined) => costSignature(items, { travelCost: 0, teamSize: 0, workDays: 0, procurement:p });
   const setQuoteLaborKind = (kind: LaborKind) => {
     if (kind === laborKind) return;
     setLaborKind(kind);
@@ -2814,8 +2824,8 @@ export default function App() {
     if(hasGioSafe&&(requiresGioSafeMaterial||materialCostOverride!==null||studioCostSummary.catalogMaterial)){
       if(invalidMaterialOverride||!studioCostSummary.costValid){showToast("Önce geçerli malzeme maliyetini belirleyin.","warning");return;}
       const nextTeam=kind==="knockdown"?0:teamSize||2,nextDays=kind==="knockdown"?0:workDays||1;
-      const cost=studioProfit(effectiveItems,SYSTEM_SERIES,{...estimateSettings,travelCost,teamSize:nextTeam,workDays:nextDays,laborKind:kind,materialOverride:studioCostSummary.material,requiresExplicitMaterial:true},financialSummary);
-      const plan=cost.costValid?planStudioTargetPrices(effectiveItems,cost.totalCost,cost.totalCost*profitPctForTier(workshopSettings,tier)/100,Number(discountPercent)):null;
+      const cost=studioProfit(effectiveItems,SYSTEM_SERIES,{...estimateSettings,travelCost,teamSize:nextTeam,workDays:nextDays,laborKind:kind,materialOverride:studioCostSummary.material,requiresExplicitMaterial:true,pricingPolicy:studioPricingPolicy},financialSummary);
+      const plan=cost.costValid?planStudioTargetPrices(effectiveItems,cost.totalCost,cost.totalCost*profitPctForTier(workshopSettings,tier)/100,Number(discountPercent),studioPricingPolicy):null;
       if(!plan){showToast("Geçerli maliyet ve ölçüler gerekli.","warning");return;}
       setProfitTier(tier);setQuoteLaborKind(kind);for(const item of plan.items)setStudioItemPrice(item.id,item.unitPrice);return;
     }
@@ -2823,7 +2833,10 @@ export default function App() {
       const base=estimateItemCostPerM2(item,SYSTEM_SERIES,estimateSettings.aluminumKgPrice,estimateSettings.glassPricePerM2)*(1+workshopSettings.scrapRatePct/100);
       const area=Number(item.widthCm)*Number(item.heightCm)/10000;
       if(!Number.isFinite(base)||base<=0||!(area>0))return null;
-      const labor=calcLaborCost(workshopSettings,kind,area,2*(Number(item.widthCm)+Number(item.heightCm))/100)/area;
+      const legacyLabor=calcLaborCost(workshopSettings,kind,area,2*(Number(item.widthCm)+Number(item.heightCm))/100);
+      const laborRate=kind==="knockdown"?workshopSettings.knockdownLaborPerM2:workshopSettings.installLaborPerM2;
+      const meterRate=kind==="knockdown"?workshopSettings.knockdownLaborPerMtul:workshopSettings.installLaborPerMtul;
+      const labor=(studioPricingPolicy==="decimal-v1"?calcQuoteLaborTotal([{...item,quantity:1}],laborRate,meterRate)??legacyLabor:legacyLabor)/area;
       const price=applyProfitMargin(base+labor,profitPctForTier(workshopSettings,tier));
       return Number.isFinite(price)&&price>=0?{id:item.id,price}:null;
     });
@@ -2833,21 +2846,21 @@ export default function App() {
   };
   const setStudioItemPrice=(id:string,value:number|null)=>{
     if(!basketItems.length||editingItemId===id){setCustomUnitPrice(value);return;}
-    setBasketItems(prev=>prev.map(item=>item.id===id?{...item,unitPrice:value,total:Math.round(Number(item.widthCm)*Number(item.heightCm)*Number(item.quantity||1)/10000*Number(value))}:item));
+    setBasketItems(prev=>prev.map(item=>item.id===id?{...item,unitPrice:value,total:calcQuoteLineTotal({...item,unitPrice:value},studioPricingPolicy)}:item));
   };
-  const currentMaterialGeometry = materialGeometry(effectiveItems);
+  const currentMaterialGeometry = materialGeometry(effectiveItems,activeProcurement);
   const invalidMaterialOverride = materialCostOverride !== null && (!Number.isFinite(materialCostOverride) || materialCostOverride <= 0 || materialOverrideGeometry !== currentMaterialGeometry);
   const savedQuoteCost = (q) => {
     const estimate = readCostEstimate(q?.costEstimate);
     return estimate && readCostEstimate(estimate, costSignature(q.items || [], {
-      travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), materialOverride: estimate.materialOverride, laborKind: estimate.laborKind ?? q.laborKind ?? "install",
+      travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), materialOverride: estimate.materialOverride, laborKind: estimate.laborKind ?? q.laborKind ?? "install", procurement:q.procurement,
     }));
   };
   const existingCostEstimate = savedQuoteCost(quotes.find(q => q.id === editingQuoteId));
   const studioCostSummary = studioProfit(effectiveItems, SYSTEM_SERIES, {
     ...estimateSettings, travelCost, teamSize, workDays, laborKind,
     materialOverride: invalidMaterialOverride ? null : materialCostOverride,
-    requiresExplicitMaterial:requiresGioSafeMaterial,catalogMaterial,
+    requiresExplicitMaterial:requiresGioSafeMaterial,catalogMaterial,procurement:activeProcurement,pricingPolicy:studioPricingPolicy,
   }, financialSummary, refreshCostEstimate ? undefined : existingCostEstimate);
 
   const saleOnlyCostAllowed=studioCostSummary.materialMissing&&priceMode==="unit"&&saleOnlyCostGeometry===currentMaterialGeometry&&!invalidMaterialOverride;
@@ -2863,7 +2876,7 @@ export default function App() {
       showToast("Geçerli malzeme tarifeleri, ölçüler, işçilik ve saha giderleri gerekli. Doğrulanmış malzeme toplamı da girebilirsiniz.", "warning");
       return;
     }
-    const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, profitTargetValue, Number(discountPercent));
+    const plan = planStudioTargetPrices(effectiveItems, studioCostSummary.totalCost, profitTargetValue, Number(discountPercent),studioPricingPolicy);
     if (!plan) {
       showToast("Hedef kâr hesaplanamadı. Ölçüleri, maliyeti, hedefi ve %0–60 iskonto oranını kontrol edin.", "warning");
       return;
@@ -2875,7 +2888,7 @@ export default function App() {
         const unitPrice = prices.get(item.id);
         if (unitPrice === undefined) return item;
         const area = Number(item.widthCm) * Number(item.heightCm) * Number(item.quantity || 1) / 10000;
-        return { ...item, unitPrice, total: Math.round(area * unitPrice) };
+        return { ...item, unitPrice, total: calcQuoteLineTotal({...item,unitPrice},studioPricingPolicy) };
       }));
       if (editingItemId && prices.has(editingItemId)) setCustomUnitPrice(prices.get(editingItemId));
     }
@@ -3328,9 +3341,9 @@ export default function App() {
       projectTitle: String(projectTitle||"").trim(),
       customerName: cleanCustomerName(customerName) || "Sayın Müşteri",
       customerPhone: persistPhone(customerPhone),
-      customerAddress: customerAddress.trim(), vatIncluded, vatRate: studioVatRate,
+      customerAddress: customerAddress.trim(), vatIncluded, vatRate: studioVatRate, pricingPolicy:studioPricingPolicy==="decimal-v1"?"decimal-v1":undefined,
       showValidity, validityDays, discountPercent: Number(discountPercent) || 0, terms: quoteTerms, items: itemsToSave,
-      siteCity, travelCost, teamSize, workDays, laborKind, costEstimate: studioCostSummary.costValid ? studioCostSummary.estimate : null,
+      siteCity, travelCost, teamSize, workDays, laborKind, procurement:activeProcurement, costEstimate: studioCostSummary.costValid ? studioCostSummary.estimate : null,
     }, targetStatus);
   };
 
@@ -3417,7 +3430,8 @@ export default function App() {
 
   const validateQuotePricing = () => {
     let problem = "";
-    if (invalidMaterialOverride) problem = "Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.";
+    if (activeProcurement!==undefined&&!normalizeGioSafeProcurement(activeProcurement)) problem="Motor, kumanda adedi ve alış vadesini kontrol edin.";
+    else if (invalidMaterialOverride) problem = "Malzeme toplamını yeni ölçülere göre tekrar girin veya alanı temizleyin.";
     else if (studioCostSummary.materialMissing&&!saleOnlyCostAllowed) problem = "Malzeme maliyetini girin veya yalnız satış fiyatıyla ilerlemeyi seçin.";
     else if ((!studioCostSummary.costValid&&!saleOnlyCostAllowed) || (laborKind === "install" && (teamSize < 1 || workDays < 1))) problem = "Geçerli malzeme tarifeleri, ölçüler ve işçilik gerekli.";
     else if (!Number.isFinite(Number(discountPercent)) || Number(discountPercent)<0 || Number(discountPercent)>60) problem = "İskonto %0–60 aralığında olmalıdır.";
@@ -3464,6 +3478,7 @@ export default function App() {
     setPdfShowUnitPrices(true);
     openPdfPreview(quote);
   };
+  const openTechnicalQuotePdf = (quote) => { setPdfOutputMode("site"); setPdfIncludePage2(true); setPdfShowUnitPrices(false); openPdfPreview(quote); };
   const openCurrentInPdf = () => {
     if (!checkQuoteForm("customer") || !checkQuoteForm("items") || !validateQuotePricing()) return;
     const previewObj = buildQuoteObject("preview");
@@ -3550,7 +3565,7 @@ export default function App() {
     setSiteMode(false); setPriceMode("unit"); setProfitTier("retail"); setTargetProfit(0); setTargetProfitPct(30);
     setSiteCity(q.siteCity || firmSettings.cityTariffs?.[0]?.city || "Merkez");
     setTravelCost(Number(q.travelCost) || 0); setTeamSize(Number(q.teamSize ?? 2)); setWorkDays(Number(q.workDays ?? 1));
-    setRefreshCostEstimate(false); setSaleOnlyCostGeometry(""); setLaborKind(q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install"); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setMaterialOverrideGeometry(materialGeometry(q.items || []));
+    setRefreshCostEstimate(false); setSaleOnlyCostGeometry(""); setLaborKind(q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install"); setMaterialCostOverride(savedQuoteCost(q)?.materialOverride ?? null); setProcurement(normalizeGioSafeProcurement(q.procurement)); setMaterialOverrideGeometry(materialGeometry(q.items || [],normalizeGioSafeProcurement(q.procurement)));
     setOrderCode(q.orderCode); setOrderCodeAutomatic(false);
     setProjectTitle(q.projectTitle || "");
     setCustomerName(q.customerName);
@@ -3845,7 +3860,7 @@ export default function App() {
   const pdfEffectiveVatRate = resolveQuoteVatRate(pdfQuote?.vatRate, firmSettings.vatRate);
   const pdfTotals = useMemo(() => {
     if (!pdfQuote) return null;
-    return calcQuoteTotalsPure(Array.isArray(pdfQuote.items) ? pdfQuote.items : [], pdfQuote.discountPercent, pdfQuote.vatIncluded, pdfEffectiveVatRate);
+    return calcQuoteTotalsPure(Array.isArray(pdfQuote.items) ? pdfQuote.items : [], pdfQuote.discountPercent, pdfQuote.vatIncluded, pdfEffectiveVatRate,resolveQuoteRoundingPolicy(pdfQuote.pricingPolicy));
   }, [pdfQuote, pdfEffectiveVatRate]);
   const pdfIsSite = pdfOutputMode === "site";
   const pdfDisplayQuote = useMemo(() => !pdfQuote ? null : pdfIsSite
@@ -3896,7 +3911,7 @@ export default function App() {
   const activeShowcase = SHOWCASE_SYSTEMS[showcaseIndex] || SHOWCASE_SYSTEMS[0];
   const quoteProfitOf = (q) => studioProfit(Array.isArray(q?.items) ? q.items : [], SYSTEM_SERIES, {
     ...estimateSettings, travelCost: Number(q.travelCost || 0), teamSize: Number(q.teamSize ?? 2), workDays: Number(q.workDays ?? 1), laborKind: q.laborKind === "knockdown" || savedQuoteCost(q)?.laborKind === "knockdown" ? "knockdown" : "install",
-    materialOverride: savedQuoteCost(q)?.materialOverride ?? null,
+    materialOverride: savedQuoteCost(q)?.materialOverride ?? null, procurement:q.procurement,pricingPolicy:resolveQuoteRoundingPolicy(q?.pricingPolicy),
     requiresExplicitMaterial:(q?.items||[]).some(item=>item.seriesId==="giosafe-giyotin"),
   }, quoteTotalsOf(q), savedQuoteCost(q));
   const visibleQuoteList = (fallbackStatus: "pending" | "approved") => {
@@ -4040,7 +4055,7 @@ export default function App() {
       {revisionDialog && viewMode === "member" && <div className="cf-modal-backdrop" onClick={() => setRevisionDialog(null)}><section className="cf-panel cf-modal" role="dialog" aria-modal="true" aria-label="Teklif revizyon geçmişi" onClick={e => e.stopPropagation()}>
         <div className="cf-modal-head"><div><h2>{revisionDialog.orderCode} · Revizyon geçmişi</h2><p>Güncel revizyon: {revisionDialog.revision || 1}. Önceki sürümler yalnız görüntülenir; güncel kayıtlarınızı değiştirmez.</p></div><button type="button" className="cf-ghost" aria-label="Kapat" onClick={() => setRevisionDialog(null)}><X size={18}/></button></div>
         {!(revisionDialog.revisions || []).length && <p>Henüz önceki sürüm yok.</p>}
-        {(revisionDialog.revisions || []).map((r, i) => <div className="cf-revision" key={i}><div><strong>Revizyon {r.number}</strong><small>{new Date(r.at).toLocaleString("tr-TR")}</small></div><b>{formatMoney(quoteTotal(r.snapshot))}</b><button type="button" className="cf-ghost" onClick={() => { setRevisionDialog(null); openPdfPreview({ ...revisionDialog, ...r.snapshot, orderCode: (r.snapshot.orderCode || revisionDialog.orderCode) + "-R" + r.number }); }}>PDF önizle</button></div>)}
+        {(revisionDialog.revisions || []).map((r, i) => <div className="cf-revision" key={i}><div><strong>Revizyon {r.number}</strong><small>{new Date(r.at).toLocaleString("tr-TR")}</small></div><b>{formatMoney(quoteTotal(r.snapshot))}</b><button type="button" className="cf-ghost" onClick={() => { setRevisionDialog(null); openPdfPreview({ ...revisionDialog, ...r.snapshot, pricingPolicy:r.snapshot.pricingPolicy, orderCode: (r.snapshot.orderCode || revisionDialog.orderCode) + "-R" + r.number }); }}>PDF önizle</button></div>)}
       </section></div>}
       {demoDialogOpen && <DemoRequestDialog onClose={() => setDemoDialogOpen(false)} />}
       {legalDoc && <LegalPage doc={legalDoc} onClose={closeLegal} />}
@@ -4727,28 +4742,30 @@ export default function App() {
                       <details className="ml-disclosure"><summary>ⓘ Hedef kâr nasıl hesaplanır?</summary><p>Hedef oran maliyet üzerinden hesaplanır; iskonto sonrası ve KDV hariç hedefe uygulanır. Gerçek kâr ancak gerçekleşen tüm giderlerle belirlenebilir. Birim fiyatlar kuruşa yuvarlanır.</p></details>
                     </>}
                     <div className="ml-studio-material-entry">
+                      {hasGioSafe&&<GioSafeProcurementFields items={effectiveItems} catalog={currentGioSafeCatalog} value={procurement} onChange={value=>{setProcurement(value);setSaleOnlyCostGeometry("");}}/>}
                       <label className="block text-xs">Malzeme maliyeti (₺) <span className="ml-cost-source">{studioCostSummary.materialOverride!==null&&!invalidMaterialOverride?"Girilen / aktarılan":studioCostSummary.catalogMaterial?"Katalog · tahmini":studioCostSummary.materialMissing?"Maliyet eksik":"Eski tahmini tarife"}</span>
                         <NumericInput id="studio-material-total" aria-label="Doğrulanmış malzeme toplamı, fire dahil (₺)" value={materialCostOverride} onChange={value => {setMaterialCostOverride(value); setMaterialOverrideGeometry(currentMaterialGeometry);}} fallback={null} live min="0.01" step="0.01" placeholder={studioCostSummary.costValid?formatMoney(studioCostSummary.material):"Gerçek malzeme toplamı"} aria-invalid={invalidMaterialOverride || undefined} className="mt-1 w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white" />
                       </label>
-                      <small>KDV hariç, fire dahil · gerçek toplamı biliyorsanız girin.</small>
+                      <small>KDV hariç; seçilen motor/kumanda, aksesuar, fire ve varsa alış vadesi dahil gerçek toplamı biliyorsanız girin.</small>
                       {studioCostSummary.fromSavedEstimate&&studioCostSummary.materialOverride===null&&<div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs">Kayıtlı maliyet korunuyor.</span>
-                        <button type="button" className="cf-ghost" onClick={()=>{setRefreshCostEstimate(true);setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Güncel katalogla hesapla</button>
+                        <button type="button" className="cf-ghost" onClick={()=>{setRefreshCostEstimate(true);if(!activeProcurement&&hasGioSafe)setProcurement(DEFAULT_GIOSAFE_PROCUREMENT);setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Güncel katalogla hesapla</button>
                       </div>}
                       {materialCostOverride!==null&&<button type="button" className="cf-ghost" onClick={()=>{setMaterialCostOverride(null);setMaterialOverrideGeometry("");}}>Otomatik maliyete dön</button>}
                       {invalidMaterialOverride && <div><p role="alert" className="text-xs text-rose-300">Ölçü veya ürün değişti; malzeme toplamını tekrar teyit edin ya da alanı boşaltın.</p>{Number.isFinite(materialCostOverride) && Number(materialCostOverride)>0 && <button type="button" className="cf-ghost" onClick={()=>setMaterialOverrideGeometry(currentMaterialGeometry)}>Yeni ölçüler için aynı tutarı açıkça onayla</button>}</div>}
                     </div>
                     {studioCostSummary.catalogMaterial&&<div className="rounded-xl border border-slate-700 p-3 text-xs space-y-1" role="status">
                       <strong>Katalogdan otomatik malzeme tahmini (KDV hariç)</strong>
-                      <p>Cam {formatMoney(studioCostSummary.catalogMaterial.glass)} · Profil {formatMoney(studioCostSummary.catalogMaterial.aluminum)} · Fire {formatMoney(studioCostSummary.catalogMaterial.scrap)} · Motor/aksesuar {formatMoney(studioCostSummary.catalogMaterial.accessories)}</p>
-                      <p>{studioCostSummary.catalogMaterial.accessoryBasis==="catalog-rows"?"Motor/aksesuar: örnek takım ve fitil-contaların katalog fiyatları, proje ölçüsü ve adedine göre tahmin edildi. ":"Motor/aksesuar: eksik katalog kalemlerinde geçmiş tek sistem bütçesi × sistem adedi. "}{studioCostSummary.catalogMaterial.accessoryBasis!=="catalog-rows"&&!studioCostSummary.fromSavedEstimate&&currentGioSafeCatalog?.accessoryMotorAllowance&&autoGioSafe?.plan?formatMoney(currentGioSafeCatalog.accessoryMotorAllowance.netPerSystem)+" / sistem × "+autoGioSafe.plan.systems+" · "+currentGioSafeCatalog.accessoryMotorAllowance.sourceDate+". ":""}{studioCostSummary.catalogMaterial.extrapolated?"Örnek ölçü aralığı dışında: yalnız maliyet tahmini. ":""}{studioCostSummary.catalogMaterial.usedReverseGlassRate?"Aynı iki cam katmanının ters sıra fiyatı maliyet için yaklaşık kullanıldı. ":""}{studioCostSummary.catalogMaterial.usedFinishProxy?"Seçilen yüzeyin kg tarifesi yaklaşık kullanıldı; profil kodu eşdeğeri değildir. ":""}Üretim ölçüsü veya sipariş değildir.</p>
+                      <p>Cam {formatMoney(studioCostSummary.catalogMaterial.glass)} · Profil {formatMoney(studioCostSummary.catalogMaterial.aluminum)} · Fire {formatMoney(studioCostSummary.catalogMaterial.scrap)} · Aksesuar {formatMoney(studioCostSummary.catalogMaterial.accessories)}{studioCostSummary.catalogMaterial.motor!==undefined&&<> · Motor {formatMoney(studioCostSummary.catalogMaterial.motor)} · Kumanda {formatMoney(studioCostSummary.catalogMaterial.remote)}</>}</p>
+                      {studioCostSummary.catalogMaterial.fullStockTotal!==undefined&&<details className="ml-disclosure"><summary>Tam boy alım maliyeti (alternatif)</summary><p>Net malzeme alım ihtiyacı: {formatMoney(studioCostSummary.catalogMaterial.fullStockTotal)} · Alüminyum yaklaşık {Number(studioCostSummary.catalogMaterial.purchasedKg).toLocaleString("tr-TR",{maximumFractionDigits:2})} kg. Kalan kullanılabilir profiller kâr maliyetine ikinci kez eklenmez.</p></details>}
+                      <p>{studioCostSummary.catalogMaterial.accessoryBasis==="catalog-rows"?"Aksesuar: örnek takım ve fitil-contaların katalog fiyatları, proje ölçüsü ve adedine göre tahmin edildi. ":"Aksesuar: eksik katalog kalemlerinde geçmiş tek sistem bütçesi × sistem adedi. "}{studioCostSummary.catalogMaterial.accessoryBasis!=="catalog-rows"&&!studioCostSummary.fromSavedEstimate&&currentGioSafeCatalog?.accessoryMotorAllowance&&autoGioSafe?.plan?formatMoney(currentGioSafeCatalog.accessoryMotorAllowance.netPerSystem)+" / sistem × "+autoGioSafe.plan.systems+" · "+currentGioSafeCatalog.accessoryMotorAllowance.sourceDate+". ":""}{studioCostSummary.catalogMaterial.extrapolated?"Örnek ölçü aralığı dışında: yalnız maliyet tahmini. ":""}{studioCostSummary.catalogMaterial.usedReverseGlassRate?"Aynı iki cam katmanının ters sıra fiyatı maliyet için yaklaşık kullanıldı. ":""}{studioCostSummary.catalogMaterial.usedFinishProxy?"Seçilen yüzeyin kg tarifesi yaklaşık kullanıldı; profil kodu eşdeğeri değildir. ":""}{studioCostSummary.catalogMaterial.procurementTermMonths===12?"12 ay vadeli alış, profil/fire/aksesuar +%21. ":""}Üretim ölçüsü veya sipariş değildir.</p>
                     </div>}
                     {studioCostSummary.materialMissing&&<div className="rounded-xl border border-amber-500/40 p-3 text-xs space-y-2" role="status">
                       <strong>Malzeme maliyeti hesaplanamadı.</strong>
-                      <p>{autoGioSafe?.reason==="glass"?"Cam katmanı için katalogda uygun fiyat yok.":autoGioSafe?.reason==="aluminum"?"Uygun profil kg tarifesi yok.":autoGioSafe?.reason==="accessories"?"Motor ve aksesuar bütçesi eksik.":(!currentGioSafeCatalog&&isSupabaseConfigured)||autoGioSafe?.reason==="catalog"?"Fiyat kataloğu yükleniyor veya erişilemiyor.":"Geometri veya sistem bileşimi maliyet tahminine uygun değil."} Gerçek toplamı girin; kâr tahmini bilinmeyen maliyetten hesaplanmaz.</p>
+                      <p>{autoGioSafe?.reason==="glass"?"Cam katmanı için katalogda uygun fiyat yok.":autoGioSafe?.reason==="aluminum"?"Uygun profil kg tarifesi yok.":autoGioSafe?.reason==="accessories"?"Aksesuar bütçesi eksik.":autoGioSafe?.reason==="equipment"||currentGioSafeCatalog&&!activeProcurement?"Motor/kumanda seçimini ve katalog fiyatını doğrulayın.":(!currentGioSafeCatalog&&isSupabaseConfigured)||autoGioSafe?.reason==="catalog"?"Fiyat kataloğu yükleniyor veya erişilemiyor.":"Geometri veya sistem bileşimi maliyet tahminine uygun değil."} Gerçek toplamı girin; kâr tahmini bilinmeyen maliyetten hesaplanmaz.</p>
                       <label className="flex gap-2 items-center min-h-[44px]"><input type="checkbox" checked={saleOnlyCostAllowed} disabled={priceMode!=="unit"||invalidMaterialOverride} onChange={e=>setSaleOnlyCostGeometry(e.target.checked?currentMaterialGeometry:"")}/>Yalnız satış fiyatıyla ilerle (maliyet ve kâr kaydedilmez)</label>
                     </div>}
-                    {studioStep===5&&<GioSafeCostCalculator key={catalogKey||"no-catalog-session"} items={effectiveItems} workshop={workshopSettings} catalog={currentGioSafeCatalog} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
+                    {studioStep===5&&<GioSafeCostCalculator key={catalogKey||"no-catalog-session"} items={effectiveItems} workshop={workshopSettings} catalog={currentGioSafeCatalog} procurement={activeProcurement} onUseMaterialCost={total=>{setMaterialCostOverride(total);setMaterialOverrideGeometry(currentMaterialGeometry);showToast("Malzeme tahmini aktarıldı.");}}/>}
                     <div className="ml-studio-price-metrics" aria-label="Teklif kâr tahmini">
                       <div><small>Satış (KDV hariç)</small><strong>{formatMoney(studioCostSummary.netSales)}</strong></div>
                       <div><small>Toplam maliyet (tahmini)</small><strong>{studioCostSummary.costValid?formatMoney(studioCostSummary.totalCost):"Hesaplanamadı"}</strong></div>
@@ -4952,7 +4969,7 @@ export default function App() {
                           <tbody>
                             {effectiveItems.map((it, idx) => {
                               const m2 = (it.widthCm * it.heightCm * it.quantity) / 10000;
-                              const rowT = Math.round(m2 * it.unitPrice);
+                              const rowT = calcQuoteLineTotal(it,studioPricingPolicy);
                               return (
                                 <tr
                                   key={it.id || idx}
@@ -5145,6 +5162,10 @@ export default function App() {
                           <button type="button" onClick={() => openCustomerQuotePdf(q)} className="forms-doc forms-doc-customer"><FileText className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Teklif Formu</strong><span className="block text-[11px] text-slate-400">Müşteri · PDF / paylaş</span></button>
                           <button type="button" disabled={!access.glass} onClick={() => openGlassOrderFromQuote(q)} className="forms-doc"><Layers className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Camcı Formu</strong><span className="block text-[11px] text-slate-400">{glass ? `${glass.orderCode} · ${glass.orderStatus === "received" ? "Teslim alındı" : glass.orderStatus === "ordered" ? "Sipariş verildi" : "Taslak"}` : approved ? "Camcı · Taslak oluştur" : "Onay sonrası açılır"}</span></button>
                           <button type="button" disabled={!access.manufacturing} onClick={() => openCuttingQuote(q)} className="forms-doc"><Layers className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">İmalat Formu</strong><span className="block text-[11px] text-slate-400">{!hasFeature("cut_list") ? "Paketinizde yok" : approved ? "Atölye · Kesim listesi" : "Onay sonrası açılır"}</span></button>
+                          <button type="button" onClick={() => openTechnicalQuotePdf(q)} className="forms-doc"><Layers className="w-4 h-4 text-sky-400 mb-1" /><strong className="block text-xs text-white">Teknik Çizim</strong><span className="block text-[11px] text-slate-400">Fiyatsız · Cephe paftası</span></button>
+                          <button type="button" onClick={()=>setProjectDoc({kind:"agreement",quoteId:String(q.id)})} className="forms-doc forms-doc-customer"><FileText className="w-4 h-4 text-sky-400 mb-1"/><strong className="block text-xs text-white">Sözleşme Taslağı</strong><span className="block text-[11px] text-slate-400">Müşteri · Ödeme ve garanti</span></button>
+                          <button type="button" disabled={!approved} onClick={()=>setProjectDoc({kind:"delivery",quoteId:String(q.id)})} className="forms-doc forms-doc-customer"><FileText className="w-4 h-4 text-sky-400 mb-1"/><strong className="block text-xs text-white">Teslim Tutanağı</strong><span className="block text-[11px] text-slate-400">{approved?"Teslim · İmza alanları":"Onay sonrası açılır"}</span></button>
+                          <button type="button" onClick={()=>setProjectDoc({kind:"cost",quoteId:String(q.id)})} className="forms-doc"><FileText className="w-4 h-4 text-amber-400 mb-1"/><strong className="block text-xs text-white">Özet Maliyet Analizi</strong><span className="block text-[11px] text-slate-400">Yalnızca firma içi</span></button>
                         </div>
                         <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-800">
 
@@ -5812,6 +5833,7 @@ export default function App() {
       )}
       </Suspense>
 
+      {projectDoc && viewMode==="member" && (memberTab==="pending"||memberTab==="approved") && (()=>{const q=quotes.find(q=>String(q.id)===projectDoc.quoteId);return q?<ProjectDocumentDialog key={projectDoc.kind+":"+projectDoc.quoteId} kind={projectDoc.kind} quote={q} firm={manufacturingFirm} totals={quoteTotalsOf(q)} profit={projectDoc.kind==="cost"?quoteProfitOf(q):undefined} onClose={()=>setProjectDoc(null)}/>:null;})()}
       {pdfQuote && pdfDisplayQuote && pdfTotals && (
         <div className="print-modal-shell fixed inset-0 z-50 bg-slate-950 flex flex-col">
           <div className="print-modal-toolbar no-print bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
@@ -5954,7 +5976,7 @@ export default function App() {
                       <tbody>
                         {page.items.map((it, idx) => {
                           const rowM2 = (it.widthCm * it.heightCm * it.quantity) / 10000;
-                          const rowTotal = pdfIsSite ? 0 : Math.round(rowM2 * Number(it.unitPrice || 0));
+                          const rowTotal = pdfIsSite ? 0 : calcQuoteLineTotal(it,resolveQuoteRoundingPolicy(pdfQuote.pricingPolicy));
                           return (
                             <tr
                               key={it.id}

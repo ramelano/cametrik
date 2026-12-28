@@ -57,6 +57,15 @@ const documents = [
   {id:"giosafe-3127x2537-3-4+12+4-v1", widthCm:312.7, heightCm:253.7,
     glass:[{position:"Üst kanat",widthMm:2971,heightMm:765,perSystem:1},{position:"Orta kanat",widthMm:2971,heightMm:764,perSystem:1},{position:"Alt açılır kanat",widthMm:2977,heightMm:766,perSystem:1}],
     profiles:[3105,3097,2364,2363,1539,1539,1539,785,811,804,768,2938,2943,2943,2949,2949,3066]},
+  // 28.12.2026 test project: 4 identical 4000x2700 and 2 identical
+  // 3250x2700 openings, cleanable L-case. Profile/cam quantities are from
+  // the imalat and glass-order exports. The motor was excluded from its cost.
+  {id:"giosafe-4000x2700-3-4+12+4-v1", widthCm:400, heightCm:270,
+    glass:[{position:"Üst ve orta kanat",widthMm:3844,heightMm:819,perSystem:2},{position:"Alt açılır kanat",widthMm:3850,heightMm:820,perSystem:1}],
+    profiles:[3978,3970,2527,2526,1648,1648,1648,839,865,859,822,3811,3816,3816,3822,3822,3939]},
+  {id:"giosafe-3250x2700-3-4+12+4-v1", widthCm:325, heightCm:270,
+    glass:[{position:"Üst ve orta kanat",widthMm:3094,heightMm:819,perSystem:2},{position:"Alt açılır kanat",widthMm:3100,heightMm:820,perSystem:1}],
+    profiles:[3228,3220,2527,2526,1648,1648,1648,839,865,859,822,3061,3066,3066,3072,3072,3189]},
 ] as const;
 
 /** A document may only be selected for its exact configuration. */
