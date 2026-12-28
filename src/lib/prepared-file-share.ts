@@ -60,6 +60,33 @@ export async function deliverPreparedFile(
 /** Optional, separately clicked after download. This web address never includes
  * a recipient, text, title or PDF payload. A web URL cannot attach a local file. */
 export const WHATSAPP_RECIPIENT_URL = "https://web.whatsapp.com/";
+
+/** UA is only a routing hint for the manual fallback, never a capability test.
+ * Desktop-site mode on Android tablets and iPad can present a desktop UA.
+ * WhatsApp Web is meant for desktop OSes; prefer the installed app on tablets.
+ * Real native file capability is still checked with canSharePreparedFile. */
+type PdfDeviceLike = {
+  userAgent?: string; platform?: string; maxTouchPoints?: number;
+  userAgentData?: { platform?: string; mobile?: boolean };
+};
+export type PdfDevice = "android" | "ios" | "tablet" | "desktop";
+export function pdfShareDevice(target: PdfDeviceLike | null | undefined): PdfDevice {
+  const ua=target?.userAgent||"", platform=target?.platform||"", hint=target?.userAgentData?.platform||"";
+  const touch=(target?.maxTouchPoints||0)>1;
+  if(/android/i.test(ua+" "+hint))return "android";
+  if(/ipad|iphone|ipod|ios/i.test(ua+" "+hint)||touch&&/macintosh|macintel/i.test(ua+" "+platform))return "ios";
+  // Keep Windows/ChromeOS desktop paths, including ordinary touchscreen laptops.
+  if(/windows|win32|cros|chrome os/i.test(ua+" "+platform+" "+hint))return "desktop";
+  if(touch&&/linux|x11|arm/i.test(ua+" "+platform+" "+hint))return "tablet";
+  return target?.userAgentData?.mobile||/mobile/i.test(ua)?"tablet":"desktop";
+}
+export function manualPdfShareGuide(device:PdfDevice):string {
+  if(device==="android"||device==="tablet")return "Chrome menüsü (⋮) → İndirilenler → PDF’nin yanındaki Paylaş → WhatsApp. Alternatif: Dosyalar → İndirilenler → PDF → Paylaş.";
+  if(device==="ios")return "Dosyalar → İndirilenler → PDF’ye basılı tut → Paylaş → WhatsApp.";
+  return "WhatsApp Web’de alıcıyı seçip ataç → Belge ile indirdiğiniz PDF’yi ekleyin.";
+}
+export function allowWhatsAppWebFallback(device:PdfDevice):boolean{return device==="desktop";}
+
 export type WhatsAppDeliveryResult = {
   status:"shared"|"cancelled"|"native-failed"|"download-started"|"download-required";
   native:PreparedShareResult|"skipped";

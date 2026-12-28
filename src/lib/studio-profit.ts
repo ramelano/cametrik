@@ -9,12 +9,17 @@ export type StudioCosts = {
   /** User's independently confirmed total material cost, including waste, excluding VAT. */
   materialOverride?: number | null;
   laborKind?: LaborKind;
+  /** Unsupported Gio-Safe consumption must not silently use the legacy area tariff. */
+  requiresExplicitMaterial?: boolean;
+  catalogMaterial?: CatalogMaterialEstimate | null;
 };
 export type ProfitTotals = ReturnType<typeof calcQuoteTotals>;
+export type CatalogMaterialEstimate = {total:number;glass:number;aluminum:number;scrap:number;accessories:number;extrapolated:boolean;usedReverseGlassRate:boolean;usedFinishProxy:boolean;accessoryBasis?:"catalog-rows"|"allowance"};
 export type QuoteCostEstimate = {
   version: 1; signature: string; materialBase: number; scrap: number; material: number;
   travel: number; enteredTeam: number; tariffLabor: number; team: number; field: number;
   totalCost: number; materialOverride: number | null; laborKind?: LaborKind;
+  catalogMaterial?: CatalogMaterialEstimate;
 };
 
 /** VAT collected from the customer is not sales profit. Discounts reduce net revenue. */
@@ -45,6 +50,12 @@ export function readCostEstimate(value: unknown, signature?: string): QuoteCostE
   if (Math.abs(v.material - (v.materialBase + v.scrap)) > 0.01 || Math.abs(v.team - (v.laborKind === "knockdown" ? v.enteredTeam + v.tariffLabor : Math.max(v.enteredTeam, v.tariffLabor))) > 0.01 ||
       Math.abs(v.field - (v.travel + v.team)) > 0.01 || Math.abs(v.totalCost - (v.material + v.field)) > 0.01) return null;
   if (v.materialOverride !== null && Math.abs(v.material - v.materialOverride) > 0.01) return null;
+  if(v.catalogMaterial){
+    const c=v.catalogMaterial;
+    if(v.materialOverride!==null||![c.total,c.glass,c.aluminum,c.scrap,c.accessories].every(n=>typeof n==="number"&&Number.isFinite(n)&&n>=0)||
+      typeof c.extrapolated!=="boolean"||typeof c.usedReverseGlassRate!=="boolean"||typeof c.usedFinishProxy!=="boolean"||(c.accessoryBasis!==undefined&&c.accessoryBasis!=="catalog-rows"&&c.accessoryBasis!=="allowance")||
+      Math.abs(c.total-(c.glass+c.aluminum+c.scrap+c.accessories))>0.01||Math.abs(v.material-c.total)>0.01||Math.abs(v.scrap-c.scrap)>0.01)return null;
+  }
   return v;
 }
 
@@ -55,20 +66,23 @@ export function readCostEstimate(value: unknown, signature?: string): QuoteCostE
 export function buildCostEstimate(items: StudioProfitItem[], series: SeriesCost[], costs: StudioCosts): QuoteCostEstimate {
   const detail = estimateQuoteCost(items, series, costs);
   const override = costs.materialOverride != null && Number.isFinite(costs.materialOverride) && costs.materialOverride > 0 ? costs.materialOverride : null;
-  const materialBase = override ?? detail.material;
-  const scrap = override === null ? Math.max(0, detail.scrap) : 0;
+  const catalog=override===null?costs.catalogMaterial:null;
+  const materialMissing=override===null&&!catalog&&costs.requiresExplicitMaterial===true;
+  const materialBase = override ?? (catalog ? catalog.total-catalog.scrap : materialMissing ? NaN : detail.material);
+  const scrap = override === null ? catalog ? catalog.scrap : materialMissing ? NaN : Math.max(0, detail.scrap) : 0;
   const material = materialBase + scrap;
   const travel = Math.max(0, Number(costs.travelCost) || 0);
   const enteredTeam = Math.max(0, Number(costs.teamSize) * Number(costs.workDays) * Number(costs.dailyAllowance || 0));
   const tariffLabor = detail.labor;
   const team = costs.laborKind === "knockdown" ? enteredTeam + tariffLabor : Math.max(enteredTeam, tariffLabor);
   const field = travel + team;
-  return { version: 1, signature: costSignature(items, costs), materialBase, scrap, material, travel, enteredTeam, tariffLabor, team, field, totalCost: material + field, materialOverride: override, ...(costs.laborKind === "knockdown" ? { laborKind: "knockdown" as const } : {}) };
+  return { version: 1, signature: costSignature(items, costs), materialBase, scrap, material, travel, enteredTeam, tariffLabor, team, field, totalCost: material + field, materialOverride: override, ...(catalog?{catalogMaterial:catalog}:{}), ...(costs.laborKind === "knockdown" ? { laborKind: "knockdown" as const } : {}) };
 }
 
 export function studioProfit(items: StudioProfitItem[], series: SeriesCost[], costs: StudioCosts, totals: ProfitTotals, existingEstimate?: unknown) {
   const saved = readCostEstimate(existingEstimate, costSignature(items, costs));
   const estimate = saved ?? buildCostEstimate(items, series, costs);
+  const materialMissing = !saved && costs.requiresExplicitMaterial===true && estimate.materialOverride===null && !estimate.catalogMaterial;
   const netSales = quoteNetSales(totals);
   const fieldInputsValid = [costs.travelCost, costs.teamSize, costs.workDays].every(n => Number.isFinite(n) && n >= 0)
     && Number.isSafeInteger(costs.teamSize) && ((costs.teamSize === 0) === (costs.workDays === 0))
@@ -76,7 +90,7 @@ export function studioProfit(items: StudioProfitItem[], series: SeriesCost[], co
   const costValid = fieldInputsValid && Boolean(readCostEstimate(estimate, costSignature(items, costs)))
     && items.length>0 && items.every(item => Number.isFinite(itemArea(item)) && itemArea(item)>0 && Number.isSafeInteger(Number(item.quantity ?? 1)) && Number(item.quantity ?? 1)>0);
   const profit = costValid ? netSales - estimate.totalCost : NaN;
-  return { ...estimate, estimate, costValid, fromSavedEstimate: Boolean(saved), netSales, profit, marginPct: costValid && netSales > 0 ? profit / netSales * 100 : NaN, vat: totals.vatAmount, customerTotal: totals.grandTotal };
+  return { ...estimate, estimate: materialMissing ? null : estimate, materialMissing, costValid, fromSavedEstimate: Boolean(saved), netSales, profit, marginPct: costValid && netSales > 0 ? profit / netSales * 100 : NaN, vat: totals.vatAmount, customerTotal: totals.grandTotal };
 }
 
 /**

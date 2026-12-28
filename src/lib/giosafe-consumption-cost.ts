@@ -5,9 +5,10 @@ import { GIOSAFE_REFERENCE_PROFILES, matchingGioSafeReference, type GioSafeRefer
 import { referenceProfileStockSpec } from "./giosafe-materials";
 import { optimizeProfileCuts } from "./cutting";
 import { manualCutListStatus } from "./manual-cut-list";
+import { isGioSafeFinish } from "./giosafe-price-catalog";
 import type { MaterialConsumption } from "./reference-material-report";
 
-export type GioSafeConsumptionSettings = {kerfMm?:number;trimTotalMm?:number;maxScrapLengthMm?:number;allowShortHeightExtrapolation?:boolean};
+export type GioSafeConsumptionSettings = {kerfMm?:number;trimTotalMm?:number;maxScrapLengthMm?:number;allowShortHeightExtrapolation?:boolean;allowBroadFinancialEstimate?:boolean};
 export type GioSafeConsumption = MaterialConsumption & {source:"giosafe-calibrated"|"giosafe-extrapolated";exteriorM2:number;systems:number;facades:number};
 const MAX_SYSTEMS = 500;
 
@@ -17,6 +18,13 @@ const MAX_SYSTEMS = 500;
  * user's 3000×2000 example without extending the observed width/upper limit.
  * Same construction and every other guard still apply. Not a bill of
  * materials, official cutting rule or permission to manufacture. */
+/** Preserve the original item and production reference; only the financial
+ * model may approximate identical construction in another finish/color. */
+export function gioSafeFinancialDraft(item:GioSafeReferenceItem,broad=false){
+  if(!broad)return calibratedGioSafeDraft(item);
+  if(!isGioSafeFinish(item.aluminumColor)||typeof item.glassColor!=="string"||!item.glassColor.trim())return undefined;
+  return calibratedGioSafeDraft({...item,aluminumColor:"Antrasit Gri",glassColor:"Füme+Şeffaf"});
+}
 export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], options:GioSafeConsumptionSettings={}):GioSafeConsumption|null {
   if(!items.length||items.length>MAX_SYSTEMS)return null;
   const kerfMm=options.kerfMm??3,trimTotalMm=options.trimTotalMm??20,maxScrapLengthMm=options.maxScrapLengthMm??300;
@@ -26,11 +34,14 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
   for(const item of items){
     const count=Number(item.quantity);
     if(!Number.isSafeInteger(count)||count<1||systems+count>MAX_SYSTEMS)return null;
-    const draft=calibratedGioSafeDraft(item);
+    const draft=gioSafeFinancialDraft(item,options.allowBroadFinancialEstimate===true);
     if(!draft||!draft.remainderObserved||draft.profiles.length!==GIOSAFE_REFERENCE_PROFILES.length)return null;
     if(!draft.insideObservedRange){
       const w=Number(item.widthCm)*10,h=Number(item.heightCm)*10;
-      if(options.allowShortHeightExtrapolation!==true||w<2800||w>3500||h<2000||h>=2200)return null;
+      // Broad mode is a separate financial preview; the actual profile stock
+      // fit check below remains mandatory. No cut rows escape this function.
+      const broad=options.allowBroadFinancialEstimate===true&&w>=1000&&h>=1000&&w<=7000&&h<=7000;
+      if(!broad&&(options.allowShortHeightExtrapolation!==true||w<2800||w>3500||h<2000||h>=2200))return null;
       extrapolated=true;
     }
     // A stale or different selected document must not be silently ignored.
@@ -55,9 +66,10 @@ export function gioSafeConsumptionPlan(items:readonly GioSafeReferenceItem[], op
     for(const [code,,lengthMm,perSystem] of draft.profiles){
       const spec=referenceProfileStockSpec(code);
       if(!spec||!Number.isFinite(spec.kgPerMm)||spec.kgPerMm<=0||!Number.isSafeInteger(lengthMm)||lengthMm<=0||!Number.isSafeInteger(perSystem)||perSystem<=0)return null;
-      const group=grouped.get(code)||{...spec,lengths:[]};
+      const key=String(item.aluminumColor)+"|"+code;
+      const group=grouped.get(key)||{...spec,lengths:[]};
       for(let n=0;n<perSystem*count;n++)group.lengths.push(lengthMm);
-      grouped.set(code,group);
+      grouped.set(key,group);
     }
   }
   for(const group of grouped.values()){
@@ -77,4 +89,22 @@ export function parseExplicitNetRate(value:string):number|null {
   if(!/^\d+(?:\.\d{1,2})?$/.test(normalized))return null;
   const n=Number(normalized);
   return Number.isFinite(n)&&n>=0&&n<=Number.MAX_SAFE_INTEGER/100?n:null;
+}
+
+
+/** Legacy area tariffs must not substitute for unavailable Gio-Safe consumption.
+ * Short-height cases also require explicit opt-in and transfer; no silent old
+ * rate just because a financial-only extrapolation is available. */
+export function gioSafeRequiresExplicitMaterial(items:readonly GioSafeReferenceItem[],options:GioSafeConsumptionSettings={}):boolean {
+  return items.some(item=>item.seriesId==="giosafe-giyotin") &&
+    !gioSafeConsumptionPlan(items,{...options,allowShortHeightExtrapolation:false,allowBroadFinancialEstimate:false});
+}
+
+export function gioSafeUnsupportedDimensions(items:readonly GioSafeReferenceItem[]):string[] {
+  return items.filter(item=>item.seriesId==="giosafe-giyotin").flatMap(item=>{
+    const width=Number(item.widthCm)*10,height=Number(item.heightCm)*10,quantity=Number(item.quantity);
+    if(!Number.isFinite(width)||!Number.isFinite(height)||width<=0||height<=0)return [];
+    return width<2800||width>3500||height<2200||height>2800
+      ? [`${Math.round(width)} × ${Math.round(height)} mm${quantity>1?` × ${quantity} adet`:""}`] : [];
+  });
 }
