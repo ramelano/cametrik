@@ -6,6 +6,7 @@ import { GIOSAFE_FINISHES, type GioSafePriceCatalog } from "../../src/lib/giosaf
 const defaults:GioSafePriceCatalog={
   version:1,sourceDate:"2025-01-01",currency:"TRY",
   finishes:Object.fromEntries(GIOSAFE_FINISHES.map(f=>[f,Array.from({length:9},(_,i)=>({code:"QA-"+(i+1),name:"QA Profil "+(i+1),kind:"profile",unit:"kg",kgPerM:1,stockMm:6000,netUnitPrice:100,vatRate:20,grossUnitPrice:120}))])) as GioSafePriceCatalog["finishes"],
+  accessoryMotorAllowance:{netPerSystem:1234.56,sourceDate:"2025-01-01",sourceWidthMm:2800,sourceHeightMm:2301},
   glass:[{glassType:"QA cam",glassColor:"QA renk",unit:"m2",sourceDate:"2025-01-01",netUnitPrice:600,vatRate:20,grossUnitPrice:720}],
 };
 function Fixture(){

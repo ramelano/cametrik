@@ -34,6 +34,17 @@ describe("private authenticated Gio-Safe catalog storage",()=>{
     ]);
     expect(api.rpc.mock.calls).toEqual([["current_tenant_id"],["current_tenant_id"]]);
   });
+  it("inherits newly added estimated allowance without replacing old custom prices",async()=>{
+    const allowance={netPerSystem:123,sourceDate:"2025-01-01",sourceWidthMm:2800,sourceHeightMm:2301};
+    const d={...defaults,accessoryMotorAllowance:allowance};
+    api.responses.push(result({payload:d,updated_at:v1}),result({payload:override,updated_at:v2}));
+    const snapshot=await fetchGioSafeCatalog(tenant);
+    expect(snapshot.override).toEqual(override);
+    expect(snapshot.catalog).toEqual({...override,accessoryMotorAllowance:allowance});
+    const updated={...override,accessoryMotorAllowance:{...allowance,netPerSystem:200}};
+    api.responses.push(result({payload:d,updated_at:v1}),result({payload:updated,updated_at:v2}));
+    expect((await fetchGioSafeCatalog(tenant)).catalog).toEqual(updated);
+  });
   it("represents missing rows honestly and never embeds a fabricated fallback",async()=>{
     api.responses.push(result(null),result(null));
     expect(await fetchGioSafeCatalog(tenant)).toEqual({defaults:null,override:null,catalog:null,defaultVersion:null,overrideVersion:null});

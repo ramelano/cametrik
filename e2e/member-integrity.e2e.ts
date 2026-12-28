@@ -470,8 +470,11 @@ test("Winnice-style studio requires a customer, uses searchable archive, and sho
   await expect(rates).toHaveCount(2);
   await rates.nth(0).fill("10000");await rates.nth(1).fill("20000");
   await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("178.000");
+  await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("Hesaplanamadı");
+  await page.getByLabel("Yalnız satış fiyatıyla ilerle (maliyet ve kâr kaydedilmez)",{exact:true}).check();
   await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.items?.map((i:any)=>i.unitPrice))).toEqual([10000,20000]);
+  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA Yeni")?.costEstimate)).toBeNull();
   const finalCustomers=await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.customers")!));
   expect(finalCustomers.filter((c:any)=>c.name==="QA Yeni")).toHaveLength(1);
 });
@@ -611,4 +614,36 @@ test("3x2 m screenshot uses clearly opted-in cost extrapolation, not automatic l
   await page.getByRole("button",{name:"Hedefi Fiyata Uygula"}).click();
   await expect(page.getByLabel("Teklif kâr tahmini")).toContainText("35.000");
   await page.screenshot({path:"/tmp/cametrik-71-pricing-mobile.png"});
+});
+
+
+test("4000 mm Gio-Safe without catalogue keeps sales but does not invent material margin",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await seed(page);
+  await page.goto("/#/member/studio");
+  await page.locator("#quote-field-customerName").fill("QA GENIS MALIYET");
+  await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
+  await goQuoteStep(page,3);
+  await page.locator("#quote-field-widthCm").fill("4000");
+  await page.locator("#quote-field-heightCm").fill("2700");
+  await page.locator("#quote-field-quantity").fill("4");
+  await page.getByRole("button",{name:"Ölçü ekle",exact:true}).click();
+  await page.locator("#quote-field-widthCm").fill("3250");
+  await page.locator("#quote-field-heightCm").fill("2700");
+  await page.locator("#quote-field-quantity").fill("2");
+  await page.getByRole("button",{name:"Ölçü ekle",exact:true}).click();
+  await goQuoteStep(page,5);
+  const pricing=page.getByLabel("Satış fiyatı ve kâr seçimi",{exact:true});
+  await expect(pricing.getByLabel("Teklif kâr tahmini")).toContainText("60,75 m²");
+  await expect(pricing.getByLabel("Teklif kâr tahmini")).toContainText("807.975");
+  await expect(pricing.getByLabel("Teklif kâr tahmini")).toContainText("Hesaplanamadı");
+  await expect(pricing.getByRole("button",{name:"Hedef kâr (₺)",exact:true})).toBeDisabled();
+  await expect(pricing.getByLabel("Gio-Safe malzeme hesabı mevcut değil")).toContainText("4000 × 2700 mm");
+  await pricing.getByLabel(/Doğrulanmış malzeme toplamı/).fill("300000");
+  await expect(pricing.getByLabel("Teklif kâr tahmini")).not.toContainText("Hesaplanamadı");
+  await pricing.getByRole("button",{name:"Otomatik maliyete dön"}).click();
+  await expect(pricing.getByLabel("Teklif kâr tahmini")).toContainText("Hesaplanamadı");
+  await pricing.getByLabel(/Yalnız satış fiyatıyla ilerle/).check();
+  await page.getByRole("button",{name:"Teklifi Kaydet",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]").find((q:any)=>q.customerName==="QA GENIS MALIYET")?.costEstimate)).toBeNull();
 });

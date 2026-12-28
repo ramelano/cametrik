@@ -51,7 +51,7 @@ import {
 } from "../lib/glass-order";
 import type { WorkshopSettings } from "../lib/workshop-settings";
 import { persistPhone } from "../lib/phone";
-import { canSharePreparedFile, deliverPreparedFileToWhatsApp, WHATSAPP_RECIPIENT_URL, MANUAL_PDF_ATTACHMENT, whatsappDeliveryStatus, type PreparedDeliveryResult, type WhatsAppDeliveryResult } from "../lib/prepared-file-share";
+import { canSharePreparedFile, deliverPreparedFileToWhatsApp, WHATSAPP_RECIPIENT_URL, MANUAL_PDF_ATTACHMENT, whatsappDeliveryStatus, pdfShareDevice, manualPdfShareGuide, allowWhatsAppWebFallback, type PreparedDeliveryResult, type WhatsAppDeliveryResult } from "../lib/prepared-file-share";
 import { downloadPdfFile } from "../lib/glass-order-pdf";
 
 type CustomerLike = { id: string; name: string; phone?: string; address?: string; addresses?: string[] };
@@ -662,6 +662,7 @@ function OrderEditor({ order, prices, catalog, customers, quotes, payments, work
     if(details)details.open=true;
     showToast("Boş ölçü alanları dolduruldu. Teknik kaynakla karşılaştırıp doğrulayın.");
   };
+  const pdfDevice=pdfShareDevice(typeof navigator==="undefined"?null:navigator);
   const catalogRate=glassOrderCatalogRate(order,prices,catalog);
   const priceMissing = order.orderStatus === "draft" ? !!supplierPriceProblem(order,prices) || !(cost.unitPrice>0) : !hasRecordedGlassCost(order,prices);
   const jumpTo = (target:HTMLElement|null|undefined, focus:HTMLElement|null|undefined=target) => {
@@ -841,11 +842,12 @@ function OrderEditor({ order, prices, catalog, customers, quotes, payments, work
         <div className="glass-share-actions">
           <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>documentReady?requireReview(onDownloadPdf,includeSupplierCost):measuresValid?onDownloadPreliminary():showMissingMeasure()} className="glass-share-primary inline-flex items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 text-sm font-extrabold text-slate-950 disabled:opacity-60"><Download className="w-4 h-4"/> {pdfBusy ? "PDF hazırlanıyor…" : documentReady ? "PDF indir" : "Tahmini PDF indir"}</button>
           {documentReady && (!pdfReady || pdfShareAvailable) && <button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onSharePdf,includeSupplierCost)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold text-slate-100 disabled:opacity-60"><Share2 className="w-4 h-4"/> {sharingBusy ? "Paylaşım açılıyor…" : pdfReady ? "WhatsApp’ta PDF paylaş" : "WhatsApp için PDF hazırla"}</button>}
-          {documentReady && pdfReady && pdfDelivery?.status==="download-started" && <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold text-slate-100"><MessageCircle className="w-4 h-4"/> WhatsApp Web’i aç (belgeyi elle ekle)</a>}
+          {documentReady && pdfReady && pdfDelivery?.status==="download-started" && allowWhatsAppWebFallback(pdfDevice) && <a href={WHATSAPP_RECIPIENT_URL} target="_blank" rel="noreferrer noopener" className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold text-slate-100"><MessageCircle className="w-4 h-4"/> WhatsApp Web’i aç (belgeyi elle ekle)</a>}
           {documentReady && <details className="glass-detail"><summary>Diğer belge işlemleri</summary><button type="button" disabled={pdfBusy||sharingBusy} onClick={()=>requireReview(onPrint,includeSupplierCost)} className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-4 py-3 text-sm font-bold"><Printer className="w-4 h-4"/> Yazdır</button></details>}
         </div>
         {documentReady && pdfDelivery && <p role="status" className="text-xs text-sky-300">{pdfDelivery.status==="shared"?"PDF paylaşım ekranına aktarıldı. WhatsApp’ta PDF ekini kontrol edin; gönderim onayı alınmadı.":pdfDelivery.status==="cancelled"?"Paylaşım iptal edildi.":pdfDelivery.status==="download-started"?MANUAL_PDF_ATTACHMENT:pdfDelivery.status==="download-required"?"İndirme başlatılamadı; tekrar deneyin.":whatsappDeliveryStatus(pdfDelivery as WhatsAppDeliveryResult)}</p>}
-        {documentReady && pdfReady && !pdfShareAvailable && !pdfDelivery && <p role="status" className="text-xs text-slate-300">Bu tarayıcı dosya paylaşımını desteklemiyor. PDF indir’e dokunun; WhatsApp’ta Dosyalar/İndirilenler’den belge olarak ekleyin.</p>}
+        {documentReady && pdfReady && !pdfShareAvailable && !pdfDelivery && <p role="status" className="text-xs text-slate-300">Bu tarayıcı dosya paylaşımını desteklemiyor. PDF indir’e dokunun; ardından belge olarak paylaşın.</p>}
+        {documentReady && pdfReady && !pdfShareAvailable && !allowWhatsAppWebFallback(pdfDevice) && <div className="rounded-lg border border-slate-500/30 p-3 text-xs" aria-label="Tablette PDF gönderme"><strong>WhatsApp uygulamasından gönder</strong><p>{pdfDelivery?.status==="download-started"?"İnen PDF’yi paylaşın.":"Önce PDF indir’e dokunun."} {manualPdfShareGuide(pdfDevice)}</p><p>WhatsApp Web’e yönlendirme yapılmaz.</p></div>}
         {!documentReady && !issued && <button type="button" className="glass-review-jump" onClick={showMissingMeasure}>Eksik ölçüyü göster</button>}
       <details className="glass-detail ml-measure-review space-y-3" aria-label="Gerçek kesim satırları" id="glass-exact-measures" tabIndex={-1} open={reviewOpen} onToggle={e=>setReviewOpen(e.currentTarget.open)} data-invalid={reviewAttempt&&!exactMeasurements&&firstUnchecked<0}>
         <summary>{exactMeasurements ? "Gerçek ölçüler doğrulandı" : "Gerçek ölçüleri doğrula"} · {checkedRows}/{order.lines.length}</summary>

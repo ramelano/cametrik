@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { sharePreparedFile, canSharePreparedFile, deliverPreparedFile, deliverPreparedFileToWhatsApp, WHATSAPP_RECIPIENT_URL } from "../prepared-file-share";
+import { sharePreparedFile, canSharePreparedFile, deliverPreparedFile, deliverPreparedFileToWhatsApp, WHATSAPP_RECIPIENT_URL, pdfShareDevice, manualPdfShareGuide, allowWhatsAppWebFallback } from "../prepared-file-share";
 import { glassPdfWhatsAppUrl } from "../glass-order";
 const file = new File(["PDF"], "cam.pdf", {type:"application/pdf"});
 describe("prepared PDF native sharing", () => {
@@ -109,5 +109,24 @@ describe("shared WhatsApp payment and form flow",()=>{
   });
   it("reports failed download honestly",async()=>{
     expect((await deliverPreparedFileToWhatsApp({},file,"PDF",()=>{throw Error("disk")})).status).toBe("download-required");
+  });
+});
+
+describe("tablet manual attachment routing",()=>{
+  it("does not direct Android tablet desktop-site mode to unsupported WhatsApp Web",()=>{
+    for(const device of [
+      {userAgent:"Mozilla/5.0 (Linux; Android 13; Tablet) Chrome/133.0.0.0",maxTouchPoints:5},
+      {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",maxTouchPoints:5,userAgentData:{platform:"Android",mobile:false}},
+      {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",platform:"Linux armv8l",maxTouchPoints:5}
+    ]){
+      expect(allowWhatsAppWebFallback(pdfShareDevice(device))).toBe(false);
+      expect(manualPdfShareGuide(pdfShareDevice(device))).toContain("İndirilenler");
+      expect(manualPdfShareGuide(pdfShareDevice(device))).toContain("Paylaş");
+    }
+  });
+  it("distinguishes iPad desktop UA from Windows and Mac computers",()=>{
+    expect(pdfShareDevice({userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:5})).toBe("ios");
+    expect(allowWhatsAppWebFallback(pdfShareDevice({userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:0}))).toBe(true);
+    expect(allowWhatsAppWebFallback(pdfShareDevice({userAgent:"Windows NT",platform:"Win32",maxTouchPoints:10}))).toBe(true);
   });
 });

@@ -20,10 +20,15 @@ export type GioSafeCalibratedProfileRate={
   finish:GioSafeFinish;scope:"153-15-03";unit:"kg";sourceDate:string;
   netUnitPrice:number;vatRate:number;grossUnitPrice:number;
 };
+/** Historical project-wide motor + accessories per system; an estimated
+ * allowance for costing, not a verified bill of materials or ordering rule. */
+export type GioSafeAccessoryMotorAllowance={
+  netPerSystem:number;sourceDate:string;sourceWidthMm:number;sourceHeightMm:number;
+};
 export type GioSafePriceCatalog={
   version:1;sourceDate:string;currency:"TRY";
   finishes:Record<GioSafeFinish,GioSafeCatalogRow[]>;
-  glass:GioSafeGlassRate[];calibratedProfileRates?:GioSafeCalibratedProfileRate[];
+  glass:GioSafeGlassRate[];calibratedProfileRates?:GioSafeCalibratedProfileRate[];accessoryMotorAllowance?:GioSafeAccessoryMotorAllowance;
 };
 export type GioSafeCatalogPriceOverride={finish:GioSafeFinish;code:string;netUnitPrice:number;vatRate?:number};
 export type GioSafeGlassRateOverride={glassType:string;glassColor:string;netUnitPrice:number;vatRate?:number;sourceDate?:string};
@@ -117,7 +122,13 @@ export function normalizeGioSafePriceCatalog(value:unknown):GioSafePriceCatalog|
       finishesSeen.add(row.finish);calibratedProfileRates.push(row);
     }
   }
-  return {version:1,currency:"TRY",sourceDate:raw.sourceDate,finishes:result,glass,...(calibratedProfileRates?{calibratedProfileRates}:{})};
+  let accessoryMotorAllowance:GioSafeAccessoryMotorAllowance|undefined;
+  if(raw.accessoryMotorAllowance!==undefined){
+    const allowance=record(raw.accessoryMotorAllowance);
+    if(!allowance||!isPrice(allowance.netPerSystem)||allowance.netPerSystem<=0||!isoDate(allowance.sourceDate)||!Number.isSafeInteger(allowance.sourceWidthMm)||!Number.isSafeInteger(allowance.sourceHeightMm)||!finite(allowance.sourceWidthMm,1,100000)||!finite(allowance.sourceHeightMm,1,100000))return null;
+    accessoryMotorAllowance={netPerSystem:allowance.netPerSystem,sourceDate:allowance.sourceDate,sourceWidthMm:allowance.sourceWidthMm,sourceHeightMm:allowance.sourceHeightMm};
+  }
+  return {version:1,currency:"TRY",sourceDate:raw.sourceDate,finishes:result,glass,...(calibratedProfileRates?{calibratedProfileRates}:{}),...(accessoryMotorAllowance?{accessoryMotorAllowance}:{})};
 }
 /** Exact keys only: no case-insensitive alias, color substitution or
  * cross-code conversion (e.g. 01 versus 03). */
@@ -201,4 +212,12 @@ export function applyGioSafeCatalogOverrides(catalog:GioSafePriceCatalog,prices:
     const next=setGioSafeCalibratedProfileRate(result,edit.finish,edit.netUnitPrice,edit.vatRate,edit.sourceDate);if(!next)return null;result=next;
   }
   return result;
+}
+
+/** Edit only the historical allowance's current net per-system price.
+ * Keep the reference geometry separate from actual quote dimensions. */
+export function setGioSafeAccessoryMotorAllowance(catalog:GioSafePriceCatalog,netPerSystem:number):GioSafePriceCatalog|null {
+  if(!catalog.accessoryMotorAllowance||!isPrice(netPerSystem)||netPerSystem<=0)return null;
+  if(netPerSystem===catalog.accessoryMotorAllowance.netPerSystem)return catalog;
+  return {...catalog,accessoryMotorAllowance:{...catalog.accessoryMotorAllowance,netPerSystem}};
 }

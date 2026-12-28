@@ -4,6 +4,7 @@ import {
   setGioSafeCatalogPrice,
   setGioSafeGlassRate,
   setGioSafeCalibratedProfileRate,
+  setGioSafeAccessoryMotorAllowance,
   getGioSafeCalibratedProfileRate,
   getGioSafeCatalogRow,
   getGioSafeGlassRate,
@@ -91,8 +92,10 @@ export function GioSafeCatalogPanel({ catalog, defaults, loading, error, onSave,
   const [glassColor,setGlassColor]=useState("");
   const [newSourceDate,setNewSourceDate]=useState(()=>new Date().toISOString().slice(0,10));
   const [newRates,setNewRates]=useState<Rates>({net:"",vat:"",gross:"",last:"net"});
+  const [allowanceDraft,setAllowanceDraft]=useState<string|null>(null);
   const signature=useMemo(()=>catalog?JSON.stringify(catalog):"",[catalog]);
-  const dirty=Object.keys(edits).length>0;
+  const dirtyCount=Object.keys(edits).length+(allowanceDraft!==null?1:0);
+  const dirty=dirtyCount>0;
   const stale=dirty && baseSignature!==signature;
   useEffect(()=>{if(!dirty)setBaseSignature(signature);},[dirty,signature]);
   const materialRows=catalog?.finishes[finish]||[];
@@ -129,7 +132,7 @@ export function GioSafeCatalogPanel({ catalog, defaults, loading, error, onSave,
     setStatus("");setLocalError("");
   };
   const clearDraft=()=>{
-    setEdits({});setConfirm(null);setAddOpen(false);setGlassType("");setGlassColor("");
+    setEdits({});setAllowanceDraft(null);setConfirm(null);setAddOpen(false);setGlassType("");setGlassColor("");
     setNewRates({net:"",vat:"",gross:"",last:"net"});setNewSourceDate(new Date().toISOString().slice(0,10));setLocalError("");setBaseSignature(signature);setStatus("Kaydedilmemiş değişiklikler kaldırıldı.");
   };
   const reset=async()=>{
@@ -158,6 +161,12 @@ export function GioSafeCatalogPanel({ catalog, defaults, loading, error, onSave,
       if(!result||Math.abs(result.grossUnitPrice-gross)>0.005)return {value:null,problem:`${label}: KDV dahil fiyat net tutarla uyuşmuyor. Net fiyat veya KDV'yi düzeltin.`};
       value=next;
     }
+    if(allowanceDraft!==null){
+      const net=parseCatalogRate(allowanceDraft);
+      const next=net===null?null:setGioSafeAccessoryMotorAllowance(value,net);
+      if(!next)return {value:null,problem:"Motor ve aksesuar tahmini: pozitif net fiyat girin."};
+      value=next;
+    }
     return {value,problem:""};
   };
   const save=async()=>{
@@ -166,7 +175,7 @@ export function GioSafeCatalogPanel({ catalog, defaults, loading, error, onSave,
     if(!draft.value){setLocalError(draft.problem);return;}
     setBusy(true);setLocalError("");setStatus("");
     try {
-      if(await onSave(draft.value)){setEdits({});setStatus("Fiyat listesi kaydedildi.");}
+      if(await onSave(draft.value)){setEdits({});setAllowanceDraft(null);setStatus("Fiyat listesi kaydedildi.");}
       else setLocalError("Fiyat listesi kaydedilemedi; değişiklikleriniz korunuyor.");
     }catch{setLocalError("Fiyat listesi kaydedilemedi; değişiklikleriniz korunuyor.");}
     finally{setBusy(false);}
@@ -246,13 +255,17 @@ export function GioSafeCatalogPanel({ catalog, defaults, loading, error, onSave,
         })}
         {!count&&<p>Bu filtreye uygun fiyat kaydı yok.</p>}
       </div>
+      {mode==="calibrated"&&catalog.accessoryMotorAllowance&&<article className="gs-catalog-row" aria-label="Motor ve aksesuar tahmini">
+        <div className="gs-catalog-row-name"><strong>Motor + aksesuar / sistem (yedek tahmin)</strong><small>Tahmini net gider · referans {catalog.accessoryMotorAllowance.sourceWidthMm} × {catalog.accessoryMotorAllowance.sourceHeightMm} mm · {catalog.accessoryMotorAllowance.sourceDate}</small><small>Katalog kalemleri eksikse kullanılan tahmini bütçe. Tam eşleşen fiyatlar varsa ölçüye göre otomatik hesaplanır.</small></div>
+        <label className="gs-catalog-field"><span>Net ₺ / sistem</span><input type="text" inputMode="decimal" disabled={disabled} value={allowanceDraft??textNumber(catalog.accessoryMotorAllowance.netPerSystem)} aria-invalid={allowanceDraft!==null&&(parseCatalogRate(allowanceDraft)??0)<=0||undefined} onChange={e=>{if(!dirty)setBaseSignature(signature);setAllowanceDraft(parseCatalogRate(e.target.value)===catalog.accessoryMotorAllowance?.netPerSystem?null:e.target.value);setStatus("");setLocalError("");}}/></label>
+      </article>}
       {mode!=="calibrated"&&<nav className="gs-catalog-pagination" aria-label="Fiyat listesi sayfaları">
         <button type="button" className="gs-catalog-button" disabled={actualPage===0} onClick={()=>setPage(actualPage-1)}>Önceki</button>
         <button type="button" className="gs-catalog-button" disabled={actualPage>=pageCount-1} onClick={()=>setPage(actualPage+1)}>Sonraki</button>
       </nav>}
     </>}
     {!readOnly&&<div className="gs-catalog-actions">
-      <span role="status">{dirty?`${Object.keys(edits).length} kaydedilmemiş satır`:"Kaydedilmemiş değişiklik yok"}</span>
+      <span role="status">{dirty?`${dirtyCount} kaydedilmemiş satır`:"Kaydedilmemiş değişiklik yok"}</span>
       <div className="gs-catalog-action-buttons">
         <button type="button" className="gs-catalog-button gs-catalog-primary" disabled={disabled||!dirty} onClick={()=>void save()}>{busy?"İşleniyor…":"Fiyat listesini kaydet"}</button>
         <button type="button" className="gs-catalog-button" disabled={busy||!dirty} onClick={()=>setConfirm("discard")}>Taslağı kaldır</button>

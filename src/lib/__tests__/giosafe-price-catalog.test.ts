@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {GIOSAFE_FINISHES,normalizeGioSafePriceCatalog,getGioSafeCatalogRow,getGioSafeGlassRate,getGioSafeUniformProfileRate,getGioSafeCalibratedProfileRate,setGioSafeCalibratedProfileRate,setGioSafeCatalogPrice,setGioSafeGlassRate,applyGioSafeCatalogOverrides,type GioSafePriceCatalog,type GioSafeCatalogRow} from "../giosafe-price-catalog";
+import {GIOSAFE_FINISHES,normalizeGioSafePriceCatalog,getGioSafeCatalogRow,getGioSafeGlassRate,getGioSafeUniformProfileRate,getGioSafeCalibratedProfileRate,setGioSafeCalibratedProfileRate,setGioSafeCatalogPrice,setGioSafeGlassRate,applyGioSafeCatalogOverrides,setGioSafeAccessoryMotorAllowance,type GioSafePriceCatalog,type GioSafeCatalogRow} from "../giosafe-price-catalog";
 
 // Entirely synthetic fixtures: no tenant-supplied business prices in source.
 const profile:GioSafeCatalogRow={code:"SYN-01",name:"Synthetic profile",kind:"profile",unit:"kg",kgPerM:1.23,stockMm:6000,netUnitPrice:100,vatRate:10,grossUnitPrice:110};
@@ -76,4 +76,17 @@ describe("private Gio-Safe catalogue schema",()=>{
    expect(applyGioSafeCatalogOverrides(c,[edit])?.finishes.RAL[0].netUnitPrice).toBe(0);
    expect(c.finishes.RAL[0].netUnitPrice).toBe(100);
  });
+});
+
+describe("estimated motor and accessory defaults",()=>{
+  it("validates source geometry, keeps default private and supports explicit net edits",()=>{
+    const allowance={netPerSystem:1234.56,sourceDate:"2025-01-01",sourceWidthMm:2800,sourceHeightMm:2301};
+    const source={...fixture(),accessoryMotorAllowance:allowance};
+    expect(normalizeGioSafePriceCatalog(source)).toEqual(source);
+    expect(normalizeGioSafePriceCatalog({...source,accessoryMotorAllowance:{...allowance,netPerSystem:0}})).toBeNull();
+    expect(normalizeGioSafePriceCatalog({...source,accessoryMotorAllowance:{...allowance,sourceWidthMm:-1}})).toBeNull();
+    expect(setGioSafeAccessoryMotorAllowance(source,1500)?.accessoryMotorAllowance).toEqual({...allowance,netPerSystem:1500});
+    expect(source.accessoryMotorAllowance.netPerSystem).toBe(1234.56);
+    expect(setGioSafeAccessoryMotorAllowance(source,0)).toBeNull();
+  });
 });

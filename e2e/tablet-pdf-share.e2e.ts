@@ -3,10 +3,12 @@ import fs from "node:fs/promises";
 
 test.use({viewport:{width:1024,height:1366},hasTouch:true,isMobile:true,userAgent:"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"});
 
+for(const device of ["ipad","android-desktop"] as const)
 for(const mode of ["files","text-only","rejected","cancelled"] as const){
-  test("iPad desktop-UA PDF sharing: "+mode,async({page,baseURL})=>{
+  test(device+" PDF sharing: "+mode,async({page,baseURL})=>{
     await page.route("**/*",r=>r.request().url().startsWith(baseURL+"/")||/^(data:|blob:)/.test(r.request().url())?r.continue():r.abort());
-    await page.addInitScript(({mode})=>{
+    await page.addInitScript(({mode,device})=>{
+      if(device==="android-desktop"){Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0 Safari/537.36"});Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{platform:"Android",mobile:false}});Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,value:5});}
       const state={calls:[] as {keys:string[];files:{name:string;magic:string;type:string}[]}[],opened:[] as string[]};
       (window as any).__tabletShare=state;
       Object.defineProperty(navigator,"canShare",{configurable:true,value:(d:ShareData)=>mode!=="text-only"&&Boolean(d.files?.length)});
@@ -25,7 +27,7 @@ for(const mode of ["files","text-only","rejected","cancelled"] as const){
       };
       for(const [key,value] of Object.entries(records))localStorage.setItem(key,JSON.stringify(value));
       localStorage.setItem("tablet-pdf-share-seed","1");
-    },{mode});
+    },{mode,device});
     await page.goto("/#/member/approved");
     await page.getByRole("button",{name:"Teklif PDF",exact:true}).first().click();
     await expect(page.getByRole("link",{name:/WhatsApp/})).toHaveCount(0);
@@ -49,8 +51,45 @@ for(const mode of ["files","text-only","rejected","cancelled"] as const){
     expect(await page.evaluate(()=>(window as any).__tabletShare.opened)).toEqual([]);
     const [file]=await Promise.all([page.waitForEvent("download"),download.click()]);
     expect((await fs.readFile((await file.path())!)).subarray(0,4).toString()).toBe("%PDF");
-    await expect(manual).toHaveAttribute("href","https://web.whatsapp.com/");
+    await expect(manual).toHaveCount(0);
+    if(mode==="text-only"||mode==="rejected")await expect(page.getByLabel("Tablette PDF gönderme")).toContainText("WhatsApp uygulamasından gönder");
     await expect(page.getByText(/PDF henüz gönderilmedi/)).toBeVisible();
     expect(await page.evaluate(()=>(window as any).__tabletShare.opened)).toEqual([]);
   });
 }
+
+test("Android desktop-site tablet verified glass PDF falls back to installed-app steps, not WhatsApp Web",async({page,baseURL})=>{
+  await page.route("**/*",r=>r.request().url().startsWith(baseURL+"/")||/^(data:|blob:)/.test(r.request().url())?r.continue():r.abort());
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0"});
+    Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{platform:"Android",mobile:false}});
+    Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,value:5});
+    Object.defineProperty(navigator,"canShare",{configurable:true,value:()=>false});
+    Object.defineProperty(navigator,"share",{configurable:true,value:()=>{throw Error("must not invoke");}});
+    if(localStorage.getItem("tablet-glass-seed"))return;
+    const records={
+      "marhlab.session.v1":{kind:"tenant",username:"qa",via:"legacy",at:new Date().toISOString()},
+      "marhlab.cookie-consent.v1":{version:1,analytics:false,decidedAt:new Date().toISOString()},
+      "marhlab.tenant.qa.settings":{username:"qa",companyName:"QA",onboardingCompleted:true,memberTheme:"light"},
+      "marhlab.tenant.qa.glass-orders":[{id:"tablet-glass-qa",orderCode:"CAMTABLETQA",customerName:"SENTETIK",orderStatus:"draft",unitPriceOverride:100,lines:[{id:"line1",widthMm:3200,heightMm:800,quantity:2,glassColor:"Şeffaf",glassFeature:"8mm Temperli",note:"QA",holeNote:"",measureSource:"estimate"}]}]
+    };
+    for(const [key,value] of Object.entries(records))localStorage.setItem(key,JSON.stringify(value));
+    localStorage.setItem("tablet-glass-seed","1");
+  });
+  await page.goto("/#/member/glass");
+  await page.getByText("CAMTABLETQA",{exact:true}).click();
+  const editor=page.locator("#glass-order-editor");
+  await editor.getByRole("button",{name:"Eksik ölçüyü göster"}).click();
+  await editor.getByLabel("Kesim EN (mm)",{exact:true}).fill("3190");
+  await editor.getByLabel("Kesim BOY (mm)",{exact:true}).fill("790");
+  await editor.getByLabel("Kesim ADET",{exact:true}).fill("2");
+  await editor.getByLabel(/Ölçü kaynağı/).fill("SENTETIK belge");
+  await editor.getByRole("button",{name:/Bu ölçüleri doğrula/}).click();
+  await expect(editor.getByText("✓ Gerçek ölçüler doğrulandı.")).toBeVisible();
+  const [file]=await Promise.all([page.waitForEvent("download"),editor.getByRole("button",{name:"PDF indir",exact:true}).click()]);
+  expect((await fs.readFile((await file.path())!)).subarray(0,4).toString()).toBe("%PDF");
+  await expect(editor.getByRole("link",{name:"WhatsApp Web’i aç (belgeyi elle ekle)"})).toHaveCount(0);
+  await expect(editor.getByLabel("Tablette PDF gönderme")).toContainText("İndirilenler");
+  await expect(editor.getByLabel("Tablette PDF gönderme")).toContainText("WhatsApp uygulamasından gönder");
+  await expect(editor.getByText("Taslak kaydedildi · borç henüz oluşmadı")).toBeVisible();
+});

@@ -69,7 +69,12 @@ export async function fetchGioSafeCatalog(tenantId: string): Promise<GioSafeCata
     await assertTenant(client,tenantId);
     const base = readRow(defaults.data);
     const own = readRow(override.data);
-    return {defaults:base.catalog,override:own.catalog,catalog:own.catalog ?? base.catalog,defaultVersion:base.version,overrideVersion:own.version};
+    // New allowance defaults are inherited by legacy firm overrides only when
+    // that optional field is absent. Previously saved prices remain untouched.
+    const effective=own.catalog&&!own.catalog.accessoryMotorAllowance&&base.catalog?.accessoryMotorAllowance
+      ? {...own.catalog,accessoryMotorAllowance:base.catalog.accessoryMotorAllowance}
+      : own.catalog??base.catalog;
+    return {defaults:base.catalog,override:own.catalog,catalog:effective,defaultVersion:base.version,overrideVersion:own.version};
   } catch (error) { return sanitizeFailure(error); }
 }
 
