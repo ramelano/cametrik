@@ -144,6 +144,9 @@ html.mh-scroll-locked,html.mh-scroll-locked body{overflow:hidden}
     position: relative !important;
     inset: auto !important;
     transform: none;
+    /* The fixed banner's mx-rise translates by -50% and 12px. Keep this
+       in-flow strip anchored throughout its entrance; only fade it in. */
+    animation-name: mx-fade;
     order: 10;
     flex: 0 0 auto;
     width: 100%;

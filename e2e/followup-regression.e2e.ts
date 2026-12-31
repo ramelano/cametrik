@@ -61,9 +61,35 @@ async function assertCloseVisible(page:Page,width:number,height:number){
 
 test("mobile landing reserves a separate compact consent row and preserves choices",async({page,baseURL},info)=>{
   await page.setViewportSize({width:390,height:844});await isolate(page,baseURL!);
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await page.goto("/");
   const banner=page.getByRole("dialog",{name:"Çerez ve yerel depolama"}),landing=page.locator(".lp"),preview=page.locator(".design-preview");
   await expect(banner).toBeVisible();await expect(preview).toBeVisible();
+  // Replay the real CSS entrance animation deterministically; inspect its
+  // intermediate geometry even on a slow runner that already finished it.
+  const frames=await banner.evaluate(el=>{
+    el.style.animationName="none";
+    void el.getBoundingClientRect();
+    el.style.removeProperty("animation-name");
+    const animation=el.getAnimations()[0];
+    if(!animation)return [];
+    const duration=Number(animation.effect?.getComputedTiming().duration);
+    if(!Number.isFinite(duration)||duration<=0)return [];
+    animation.pause();
+    const samples=[0,.25,.5,.75,1].map(progress=>{
+      animation.currentTime=duration*progress;
+      const {left,right,bottom}=el.getBoundingClientRect();
+      return {left,right,bottom};
+    });
+    animation.finish();
+    return samples;
+  });
+  expect(frames).toHaveLength(5);
+  for(const frame of frames){
+    expect(frame.left).toBeGreaterThanOrEqual(0);
+    expect(frame.right).toBeLessThanOrEqual(390);
+    expect(frame.bottom).toBeCloseTo(844,0);
+  }
   const bounds=await banner.boundingBox(),content=await landing.boundingBox();
   expect(bounds!.height).toBeLessThanOrEqual(145);
   expect(bounds!.y+bounds!.height).toBeCloseTo(844,0);
