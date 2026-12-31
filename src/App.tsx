@@ -25,7 +25,7 @@ import { quoteItemFieldErrors } from "./lib/form-validation";
 import { GlassMeasurementGuide } from "./components/GlassMeasurementGuide";
 import { ManualManufacturingPanel } from "./components/ManualManufacturingPanel";
 import { carryManualCutList, manualCutListStatus, manualFacadeFingerprint, normalizeManualCutList, type ManualCutList } from "./lib/manual-cut-list";
-import React, { Suspense, lazy, useState, useEffect, useMemo, useRef } from "react";
+import React, { Suspense, lazy, useState, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { supabase, isSupabaseConfigured } from "./lib/supabase";
 import AdminPanel, { type AdminAudit, type AdminFirm, type AdminFirmTombstone, type AdminBrandSettings, type AdminUiSettings } from "./AdminPanel";
 import "./admin.css";
@@ -571,13 +571,14 @@ function NumericInput({ value, onChange, fallback = 0, live = false, ...props })
   }} />;
 }
 
-function IOSSwitch({ checked, onChange, label, sublabel = "", compact = false }) {
+function IOSSwitch({ checked, onChange, label, sublabel = "", compact = false, disabled = false }) {
   return (
     <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
       <button
         type="button"
         role="switch"
         aria-checked={checked}
+        disabled={disabled}
         onClick={() => onChange(!checked)}
         className={"lg-switch" + (checked ? " is-on" : "") + (compact ? " is-compact" : "")}
       >
@@ -2066,7 +2067,9 @@ export default function App() {
   const [pdfStatus, setPdfStatus] = useState("");
   const [preparedPdf, setPreparedPdf] = useState<File | null>(null);
   const pdfGenerationRef = useRef(0);
-  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate, firmSettings.brandColor]);
+  // Invalidate a previously prepared file before the changed document is
+  // painted, so the user can never tap a stale attachment for another mode.
+  useLayoutEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [pdfQuote, pdfIncludePage2, pdfShowWatermark, pdfShowUnitPrices, pdfOutputMode, firmSettings.username, firmSettings.logoUrl, firmSettings.watermarkText, firmSettings.companyName, firmSettings.ownerName, firmSettings.phone, firmSettings.address, firmSettings.showClassicSignatures, firmSettings.vatRate, firmSettings.brandColor]);
   const [editingCustomerId, setEditingCustomerId] = useState("");
   const [customerEditForm, setCustomerEditForm] = useState({ name: "", phone: "", address: "" });
 
@@ -2197,7 +2200,7 @@ export default function App() {
   const [planFeatures, setPlanFeatures] = useState<Record<string, boolean> | null>(() => readPlanFeatures(`marhlab.tenant.${DEFAULT_FIRM_SETTINGS.username}.`));
   const hasFeature = (key: string) => !planFeatures || planFeatures[key] !== false;
   const brandLogo = hasFeature("branding") ? firmSettings.logoUrl : "";
-  useEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [workshopSettings.pdfGlassWhite, workshopSettings.pdfShowProjectFeatures, brandLogo]);
+  useLayoutEffect(() => { pdfGenerationRef.current++; setPreparedPdf(null); setPdfStatus(""); }, [workshopSettings.pdfGlassWhite, workshopSettings.pdfShowProjectFeatures, brandLogo]);
   const [exportBusy, setExportBusy] = useState(false);
   const [financeTab, setFinanceTab] = useState<FinanceTab>("overview");
   const [moneyIntent, setMoneyIntent] = useState<MoneyIntent | null>(null);
@@ -3482,26 +3485,28 @@ export default function App() {
   const openCurrentInPdf = () => {
     if (!checkQuoteForm("customer") || !checkQuoteForm("items") || !validateQuotePricing()) return;
     const previewObj = buildQuoteObject("preview");
-    setPdfIncludePage2(false);
-    openPdfPreview(previewObj);
+    // A previous technical/fiyat-free preview must not determine a new
+    // customer's quote mode or hide their unit prices.
+    openCustomerQuotePdf(previewObj);
   };
 
   const exportQuotePdfNow = async () => {
     if (pdfBusy) return;
+    const generation = pdfGenerationRef.current;
     setPdfBusy(true);
     try {
       assertQuoteDocumentFits(document);
       if (!preparedPdf) {
         setPdfStatus("PDF hazırlanıyor…");
-        const generation = pdfGenerationRef.current;
         const result = await generateQuotePdf(pdfDisplayQuote?.orderCode, document, pdfOutputMode);
-        if (generation !== pdfGenerationRef.current) { setPdfStatus("PDF ayarları değişti; yeniden hazırlayın."); return; }
+        if (generation !== pdfGenerationRef.current) return;
         setPreparedPdf(result.file);
         setPdfStatus("PDF hazır. WhatsApp paylaşımını veya ayrı indirme seçeneğini kullanın.");
         return;
       }
 
     } catch (error) {
+      if (generation !== pdfGenerationRef.current) return;
       setPdfStatus(quoteFlowOverflow(document).length
         ? "A4 içeriği sığmıyor; PDF hazırlanmadı. Uzun alanları kısaltın veya ayrı teklif hazırlayın."
         : "PDF oluşturulamadı. Yazdır seçeneğini kullanın.");
@@ -3857,6 +3862,7 @@ export default function App() {
     }
   };
 
+  const preparedPdfGeneration = pdfGenerationRef.current;
   const pdfEffectiveVatRate = resolveQuoteVatRate(pdfQuote?.vatRate, firmSettings.vatRate);
   const pdfTotals = useMemo(() => {
     if (!pdfQuote) return null;
@@ -5843,12 +5849,13 @@ export default function App() {
                 <span className="text-amber-400">{pdfDisplayQuote.orderCode}</span>
               </div>
 
-              <OutputModeToggle value={pdfOutputMode} onChange={(mode) => { setPdfOutputMode(mode); if (mode === "site") setPdfShowUnitPrices(false); }} />
+              <OutputModeToggle value={pdfOutputMode} disabled={pdfBusy} onChange={(mode) => { setPdfOutputMode(mode); setPdfShowUnitPrices(mode === "customer"); }} />
 
               <details className="ml-disclosure ml-pdf-options"><summary>Çıktı seçenekleri</summary>
               <div className="ml-pdf-options-grid">
               <IOSSwitch
                 compact
+                disabled={pdfBusy}
                 checked={pdfIncludePage2}
                 onChange={setPdfIncludePage2}
                 label="Ek büyük CAD paftası ekle"
@@ -5856,6 +5863,7 @@ export default function App() {
 
               <IOSSwitch
                 compact
+                disabled={pdfBusy}
                 checked={pdfShowWatermark}
                 onChange={setPdfShowWatermark}
                 label="Firma Filigranı"
@@ -5863,6 +5871,7 @@ export default function App() {
 
               {pdfOutputMode !== "site" && <IOSSwitch
                 compact
+                disabled={pdfBusy}
                 checked={pdfShowUnitPrices}
                 onChange={setPdfShowUnitPrices}
                 label="Birim Fiyatları Göster"
@@ -5870,6 +5879,7 @@ export default function App() {
 
               <IOSSwitch
                 compact
+                disabled={pdfBusy}
                 checked={workshopSettings.pdfGlassWhite}
                 onChange={(value) => setWorkshopSettings((prev) => ({ ...prev, pdfGlassWhite: value }))}
                 label="PDF'te camları beyaz göster"
@@ -6194,12 +6204,13 @@ export default function App() {
               <Printer className="w-4 h-4" />
               {pdfBusy ? "PDF hazırlanıyor…" : `PDF hazırla (${pdfPages.length} Sayfa)`}
             </button>}
-            {preparedPdf && <PreparedPdfActions key={preparedPdf.name+pdfGenerationRef.current} file={preparedPdf} disabled={pdfBusy||!!pdfOverflowPages.length} primaryClass="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold" secondaryClass="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onStatus={setPdfStatus}/>}
-            <button type="button" className="px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
+            {preparedPdf && <PreparedPdfActions key={preparedPdf.name+pdfGenerationRef.current} file={preparedPdf} disabled={pdfBusy||!!pdfOverflowPages.length} primaryClass="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold" secondaryClass="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onStatus={(status)=>{if(preparedPdfGeneration===pdfGenerationRef.current)setPdfStatus(status);}}/>}
+            <button type="button" className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={pdfBusy||!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
             <button
               type="button"
               onClick={closeOverlay}
-              className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
+              aria-label="Teklif PDF’yi kapat"
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
             >
               <X className="w-4 h-4" />
             </button>

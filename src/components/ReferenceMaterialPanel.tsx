@@ -54,7 +54,7 @@ export function ReferenceMaterialPanel({plan,firm,code,workshop,netSales,suggest
       {cost&&<div className="space-y-1 mt-3 text-sm" aria-label="Maliyet analizi sonucu"><p>Toplam tüketim maliyeti (KDV hariç): <b>₺{fmt(cost.cost)}</b></p><p>Malzeme KDV: ₺{fmt(cost.materialVat)} · toplam: ₺{fmt(cost.costWithMaterialVat)}</p><p>Tam stok alımı nakit ihtiyacı: ₺{fmt(cost.procurementCash)}</p><p>Net satış: ₺{fmt(netSales)} · tahmini kâr: <b>₺{fmt(cost.profit)}</b></p><p>Kâr oranı: {cost.markup===null?"—":fmt(cost.markup)+"%"} · kâr marjı: {cost.margin===null?"—":fmt(cost.margin)+"%"}</p><p className="text-xs">Tam stok satın alımı tüketim maliyetine eklenmez; malzeme KDV'si atölye ayarlarına göre ayrıca gösterilir.</p></div>}
       <button type="button" className="cf-ghost min-h-[44px]" disabled={busy||!cost} onClick={()=>void prepare("cost")}><Download className="inline w-4 h-4 mr-1"/>İç maliyet analizi PDF hazırla</button>
     </details>
-    {ready&&<section className="rounded-xl border border-slate-500/40 p-3" aria-label="Hazır referans PDF"><p className="font-bold text-xs mb-2">{labels[ready.kind]} PDF hazır{ready.kind==="cost"?" · İç kullanım; müşteriye göndermeyin":""}</p><PreparedPdfActions key={ready.kind+ready.file.name} file={ready.file} disabled={busy}/></section>}
+    {ready&&<section className="rounded-xl border border-slate-500/40 p-3" aria-label="Hazır referans PDF"><p className="font-bold text-xs mb-2">{labels[ready.kind]} PDF hazır{ready.kind==="cost"?" · İç kullanım; müşteriye göndermeyin":""}</p><PreparedPdfActions key={ready.kind+ready.file.name} file={ready.file} internalOnly={ready.kind==="cost"} disabled={busy}/></section>}
     {status&&<p role="status" className="text-sm">{status}</p>}
   </section>;
 }

@@ -117,7 +117,9 @@ describe("tablet manual attachment routing",()=>{
     for(const device of [
       {userAgent:"Mozilla/5.0 (Linux; Android 13; Tablet) Chrome/133.0.0.0",maxTouchPoints:5},
       {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",maxTouchPoints:5,userAgentData:{platform:"Android",mobile:false}},
-      {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",platform:"Linux armv8l",maxTouchPoints:5}
+      {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",platform:"Linux armv8l",maxTouchPoints:5},
+      {userAgent:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0",platform:"Linux armv8l",maxTouchPoints:1},
+      {userAgent:"Mozilla/5.0 HarmonyOS HuaweiBrowser/14.0",maxTouchPoints:0}
     ]){
       expect(allowWhatsAppWebFallback(pdfShareDevice(device))).toBe(false);
       expect(manualPdfShareGuide(pdfShareDevice(device))).toContain("İndirilenler");
@@ -125,6 +127,7 @@ describe("tablet manual attachment routing",()=>{
     }
   });
   it("distinguishes iPad desktop UA from Windows and Mac computers",()=>{
+    expect(pdfShareDevice({userAgent:"X11 Linux x86_64",maxTouchPoints:0})).toBe("desktop");
     expect(pdfShareDevice({userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:5})).toBe("ios");
     expect(allowWhatsAppWebFallback(pdfShareDevice({userAgent:"Macintosh",platform:"MacIntel",maxTouchPoints:0}))).toBe(true);
     expect(allowWhatsAppWebFallback(pdfShareDevice({userAgent:"Windows NT",platform:"Win32",maxTouchPoints:10}))).toBe(true);

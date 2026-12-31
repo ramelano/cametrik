@@ -10,7 +10,7 @@
 
 .output-mode-toggle button {
   min-width: 0;
-  min-height: 38px;
+  min-height: 44px;
   border: 0;
   border-radius: 11px;
   padding: 6px 8px;
@@ -18,9 +18,13 @@
   font-weight: 800;
   color: #e2e8f0;
   background: transparent;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.output-mode-toggle button:disabled {
+  opacity: .65;
+  cursor: not-allowed;
 }
 
 .output-mode-toggle button.is-active {

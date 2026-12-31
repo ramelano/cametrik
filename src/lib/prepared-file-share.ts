@@ -72,11 +72,14 @@ type PdfDeviceLike = {
 export type PdfDevice = "android" | "ios" | "tablet" | "desktop";
 export function pdfShareDevice(target: PdfDeviceLike | null | undefined): PdfDevice {
   const ua=target?.userAgent||"", platform=target?.platform||"", hint=target?.userAgentData?.platform||"";
-  const touch=(target?.maxTouchPoints||0)>1;
+  const touch=(target?.maxTouchPoints||0)>0;
   if(/android/i.test(ua+" "+hint))return "android";
   if(/ipad|iphone|ipod|ios/i.test(ua+" "+hint)||touch&&/macintosh|macintel/i.test(ua+" "+platform))return "ios";
   // Keep Windows/ChromeOS desktop paths, including ordinary touchscreen laptops.
   if(/windows|win32|cros|chrome os/i.test(ua+" "+platform+" "+hint))return "desktop";
+  // HarmonyOS/Huawei browsers can hide Android even outside desktop mode.
+  // Prefer the installed-app instructions when a tablet is identifiable.
+  if(/harmonyos|hmos|huaweibrowser|\btablet\b/i.test(ua+" "+platform+" "+hint))return "tablet";
   if(touch&&/linux|x11|arm/i.test(ua+" "+platform+" "+hint))return "tablet";
   return target?.userAgentData?.mobile||/mobile/i.test(ua)?"tablet":"desktop";
 }

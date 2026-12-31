@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs/promises";
+import {exportedPdfText} from "./pdf-text-helper";
 
 const fixtureSettings = {
   username:"qa", companyName:"CAMETRIK QA", onboardingCompleted:true, memberTheme:"light",
@@ -207,10 +208,15 @@ test("new Winnice field reference: reversed glass, independent draft optimizatio
   await expect(panel.getByLabel("Maliyet analizi sonucu")).toContainText("Kâr oranı");
   await panel.getByRole("button",{name:"İç maliyet analizi PDF hazırla"}).click();
   await expect(panel.getByLabel("Hazır referans PDF")).toContainText("İç maliyet analizi PDF hazır");
-  await panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"WhatsApp’ta PDF paylaş"}).click();
-  await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF","%PDF"]);
+  const internal=panel.getByLabel("Hazır referans PDF");
+  await expect(internal.getByRole("button",{name:"WhatsApp’ta PDF paylaş"})).toHaveCount(0);
+  await expect(internal.getByRole("link",{name:/WhatsApp/})).toHaveCount(0);
+  await expect(internal.getByLabel("Tablette PDF gönderme")).toHaveCount(0);
+  await expect.poll(()=>page.evaluate(()=>((window as any).__shareQa.files as any[]).map(f=>f.magic))).toEqual(["%PDF","%PDF","%PDF"]);
   const [cost]=await Promise.all([page.waitForEvent("download"),panel.getByLabel("Hazır referans PDF").getByRole("button",{name:"PDF İndir",exact:true}).click()]);
   const pdf=await fs.readFile((await cost.path())!);expect(pdf.subarray(0,4).toString()).toBe("%PDF");
+  await expect(internal.getByRole("link",{name:/WhatsApp/})).toHaveCount(0);
+  await expect(internal.getByText(/Firma içi PDF indirmesi başlatıldı/)).toBeVisible();
   await panel.getByRole("button",{name:"Malzeme maliyetine aktar"}).click();
   await expect(page.getByLabel("Doğrulanmış malzeme toplamı, fire dahil (₺)")).toHaveValue(/36[.]?339[.,]27/);
   expect(await page.evaluate(()=>JSON.parse(localStorage.getItem("marhlab.tenant.qa.quotes")||"[]"))).toEqual([]);
@@ -663,4 +669,51 @@ test("exact decimal pricing in new records and historic rounding in old records 
     await expect(page.locator("#a4-print-root")).toContainText(total);
     await page.goBack();
   }
+});
+
+test("new Studio customer PDF resets site mode and exports no internal profit or material cost",async({page})=>{
+  await seed(page);await mockNativeFileShare(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/#/member/studio");
+  await page.locator("#quote-field-customerName").fill("SENTETIK GIZLILIK");
+  await page.getByRole("button",{name:"Müşteriyi kaydet ve seç",exact:true}).click();
+  await goQuoteStep(page,3);
+  await page.locator("#quote-field-widthCm").fill("3500");
+  await page.locator("#quote-field-heightCm").fill("2800");
+  await goQuoteStep(page,5);await costDetails(page);
+  await page.getByLabel(/Doğrulanmış malzeme toplamı/).fill("43210");
+  await page.getByLabel("m² satış fiyatı (₺)",{exact:true}).fill("10000");
+  await page.getByLabel("m² satış fiyatı (₺)",{exact:true}).press("Tab");
+  const open=page.getByRole("button",{name:"PDF oluştur",exact:true});
+  await open.click();
+  const customer=page.getByRole("tab",{name:"Müşteri (Fiyatlı)"}),site=page.getByRole("tab",{name:"Usta / Şantiye (Fiyatsız)"});
+  await expect(customer).toHaveAttribute("aria-selected","true");
+  await site.click();
+  await expect(site).toHaveAttribute("aria-selected","true");
+  await page.getByRole("button",{name:"Teklif PDF’yi kapat"}).click();
+  await open.click();
+  await expect(customer).toHaveAttribute("aria-selected","true");
+  const root=page.locator("#a4-print-root");
+  await expect(root).toContainText(/BİRİM FİYAT/i);
+  await expect(root).not.toContainText(/43[.]210|MALİYET|TAHMİNİ KÂR/i);
+  await page.getByRole("button",{name:/PDF hazırla/}).click();
+  const download=page.getByRole("button",{name:"PDF İndir",exact:true});
+  const [file]=await Promise.all([page.waitForEvent("download"),download.click()]);
+  const bytes=await fs.readFile((await file.path())!);
+  expect(bytes.subarray(0,4).toString()).toBe("%PDF");
+  expect(file.suggestedFilename()).toMatch(/TEKLIF_/);
+  const content=exportedPdfText(bytes);
+  expect(content).toMatch(/SENTETIK GIZLILIK/i);
+  expect(content).toMatch(/98[.]000/);
+  expect(content).not.toMatch(/43[.]210|MALİYET|TAHMİNİ KÂR/i);
+  await site.click();
+  await expect(download).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"WhatsApp’ta PDF paylaş"})).toHaveCount(0);
+  await page.getByRole("button",{name:/PDF hazırla/}).click();
+  const [siteFile]=await Promise.all([page.waitForEvent("download"),download.click()]);
+  expect(siteFile.suggestedFilename()).toMatch(/SANTIYE_URETIM_/);
+  const siteContent=exportedPdfText(await fs.readFile((await siteFile.path())!));
+  expect(siteContent).toMatch(/SENTETIK GIZLILIK/i);
+  expect(siteContent).not.toMatch(/98[.]000|43[.]210|10[.]000|MALİYET|TAHMİNİ KÂR/);
+  expect(await page.evaluate(()=>((window as any).__shareQa.files))).toEqual([]);
 });
