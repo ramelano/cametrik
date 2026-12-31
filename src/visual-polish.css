@@ -246,3 +246,58 @@
 @media screen {
   #glass-order-editor .glass-row-inputs input[data-valid="true"],#glass-order-editor #glass-unit-price[data-valid="true"] {border:2px solid var(--cf-success)!important}
 }
+
+/* Reserve a real notification row in the quote studio, not an overlay on
+   editable fields, totals or the step navigation. Only the studio scrolls. */
+@media screen {
+  html .lg-root.app-ui-shell[data-lg-view="member"]:has(.member-mobile-shell[data-member-tab="studio"]) {
+    height: 100vh;
+    height: 100dvh;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow: hidden;
+  }
+  html .lg-root.app-ui-shell .member-mobile-shell[data-member-tab="studio"] {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scroll-padding-block: 12px;
+  }
+  html .lg-root[data-lg-view="member"]:has(.member-mobile-shell[data-member-tab="studio"]) > .ml-global-notice {
+    position: relative;
+    inset: auto;
+    transform: none;
+    order: 10;
+    flex: 0 0 auto;
+    width: min(440px, calc(100% - 24px));
+    margin: 6px 12px 8px auto;
+    padding: 8px 10px;
+    gap: 8px;
+    align-items: center;
+    max-height: min(25dvh, 180px);
+    overflow-y: auto;
+    animation: ml-notice-row-in .18s ease-out;
+  }
+  html .lg-root[data-lg-view="member"]:has(.member-mobile-shell[data-member-tab="studio"]) > .ml-global-notice .ml-notice-close {
+    flex-basis: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  @keyframes ml-notice-row-in { from { opacity: 0; } to { opacity: 1; } }
+}
+@media screen and (max-width: 900px) {
+  html .lg-root.app-ui-shell[data-lg-view="member"]:has(.member-mobile-shell[data-member-tab="studio"]) {
+    /* The existing fixed tab bar remains below the row, including safe area. */
+    padding-bottom: calc(max(14px, env(safe-area-inset-bottom, 0px) + 6px) + 76px);
+  }
+  html .lg-root.app-ui-shell .member-mobile-shell[data-member-tab="studio"] {
+    padding-bottom: 12px;
+  }
+  html .lg-root[data-lg-view="member"]:has(.member-mobile-shell[data-member-tab="studio"]) > .ml-global-notice {
+    margin-inline: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html .lg-root[data-lg-view="member"] > .ml-global-notice { animation: none; }
+}

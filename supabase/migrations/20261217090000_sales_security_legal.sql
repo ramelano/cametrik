@@ -127,7 +127,7 @@ create table if not exists public.app_legal_settings (
   id boolean primary key default true check (id),
   service_name text not null default 'MARH-LAB Software' check (char_length(service_name) <= 120),
   controller_name text not null default '' check (char_length(controller_name) <= 200),
-  contact_email text not null default 'rhakandurmaz@gmail.com' check (char_length(contact_email) <= 160),
+  contact_email text not null default 'durmazdurmaz982@gmail.com' check (char_length(contact_email) <= 160),
   address text not null default '' check (char_length(address) <= 400),
   phone text not null default '' check (char_length(phone) <= 40),
   kep text not null default '' check (char_length(kep) <= 160),

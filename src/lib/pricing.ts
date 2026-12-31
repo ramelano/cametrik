@@ -65,12 +65,19 @@ function calcQuotePercent(total:number,pct:number,policy:QuoteRoundingPolicy){
   return policy==="decimal-v1" ? exactProductRound([total,pct],100n) ?? legacy : legacy;
 }
 
+/** Keep both previews and persisted quote calculations inside the input limits. */
+export function clampQuoteDiscount(raw: unknown): number {
+  if (typeof raw !== "number" && typeof raw !== "string") return 0;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.min(60, Math.max(0, value)) : 0;
+}
+
 /** Quote totals (area in m², amounts in TL, each line rounded). Historic
  * binary-float rounding remains the default; decimal-v1 is opt-in. */
 export function calcQuoteTotals(items: PricedItem[], discount: number | string = 0, vat = false, vatRate: number | string = 20, policy:QuoteRoundingPolicy="legacy") {
   const totalArea = items.reduce((a, it) => a + (Number(it.widthCm) * Number(it.heightCm) * Number(it.quantity || 1)) / 10000, 0);
   const subtotal = items.reduce((a, it) => a + calcQuoteLineTotal(it,policy), 0);
-  const discountAmount = calcQuotePercent(subtotal, Number(discount || 0),policy);
+  const discountAmount = calcQuotePercent(subtotal, clampQuoteDiscount(discount),policy);
   const taxable = Math.max(0, subtotal - discountAmount);
   const vatAmount = vat ? calcQuotePercent(taxable,resolveQuoteVatRate(vatRate),policy) : 0;
   return { totalArea, subtotal, discountAmount, vatAmount, grandTotal: taxable + vatAmount };

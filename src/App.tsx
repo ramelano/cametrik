@@ -52,7 +52,7 @@ import { EXTRA_TABLES, entryFromRow, extrasFromSnapshot, mergeCloudWithLocal } f
 import { createReceiptApi } from "./finance/receipts";
 import "./finance/finance.css";
 import { friendlyErrorMessage } from "./lib/friendly-error";
-import { calcQuoteTotals as calcQuoteTotalsPure, calcQuoteLineTotal, calcQuoteLaborTotal, resolveQuoteRoundingPolicy, type QuoteRoundingPolicy, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
+import { calcQuoteTotals as calcQuoteTotalsPure, clampQuoteDiscount, calcQuoteLineTotal, calcQuoteLaborTotal, resolveQuoteRoundingPolicy, type QuoteRoundingPolicy, resolveQuoteVatRate, isValidQuoteVatRate } from "./lib/pricing";
 import { studioProfit, readCostEstimate, costSignature, planStudioTargetPrices } from "./lib/studio-profit";
 import { automaticGioSafeCost } from "./lib/giosafe-automatic-cost";
 import {DEFAULT_GIOSAFE_PROCUREMENT,normalizeGioSafeProcurement,type GioSafeProcurement} from "./lib/giosafe-procurement";
@@ -1802,6 +1802,14 @@ export default function App() {
     setShowLoginModal(route.overlay === "login");
     if (route.overlay !== "login") { setLoginPasswordVisible(false); setLoginHelp(false); }
     setPdfQuote(route.overlay === "pdf" ? payload?.pdfQuote || null : null);
+    if (route.overlay === "pdf") {
+      // A history entry restores its intended document type, never the last
+      // transient output mode. Explicit technical entry remains price-free.
+      const mode: OutputMode = payload?.pdfOutputMode === "site" ? "site" : "customer";
+      setPdfOutputMode(mode);
+      setPdfShowUnitPrices(mode === "customer");
+      setPdfIncludePage2(mode === "site");
+    }
     setFinanceCustomer(route.overlay === "finance" ? payload?.financeCustomer || null : null);
     setCuttingQuote(route.overlay === "cutting" ? payload?.cuttingQuote || null : null);
     setOnboardingOpen(route.overlay === "onboarding");
@@ -1975,7 +1983,7 @@ export default function App() {
   const showToast = (msg: string, tone: NoticeTone = noticeTone(msg)) => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     setToastTone(tone); setToastMsg(msg);
-    toastTimer.current = setTimeout(() => setToastMsg(""), tone === "warning" ? 8000 : 5000);
+    toastTimer.current = setTimeout(() => setToastMsg(""), tone === "warning" ? 8000 : viewMode === "member" && memberTab === "studio" ? 3500 : 5000);
   };
   useEffect(() => () => { if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
 
@@ -2599,7 +2607,7 @@ export default function App() {
       selectedCategory: setSelectedCategory, facadeName: setFacadeName, selectedSeriesId: setSelectedSeriesId, widthCm: setWidthCm,
       heightCm: setHeightCm, panels: setPanels, openingDirection: setOpeningDirection, angleDeg: setAngleDeg, quantity: setQuantity,
       glassType: setGlassType, glassColor: setGlassColor, aluminumColor: setAluminumColor, motorized: setMotorized, customUnitPrice: setCustomUnitPrice, glassReferenceId: setGlassReferenceId,
-      basketItems: setBasketItems, discountPercent: setDiscountPercent, vatIncluded: setVatIncluded, showValidity: setShowValidity,
+      basketItems: setBasketItems, discountPercent: (value) => setDiscountPercent(clampQuoteDiscount(value)), vatIncluded: setVatIncluded, showValidity: setShowValidity,
       validityDays: setValidityDays, quoteTerms: setQuoteTerms, siteCity: setSiteCity, travelCost: setTravelCost, teamSize: setTeamSize,
       workDays: setWorkDays, profitTier: setProfitTier, targetProfit: setTargetProfit, targetProfitPct: setTargetProfitPct, priceMode: setPriceMode, siteMode: setSiteMode, laborKind: setLaborKind, materialCostOverride: setMaterialCostOverride, materialOverrideGeometry: setMaterialOverrideGeometry, refreshCostEstimate: setRefreshCostEstimate, saleOnlyCostGeometry:setSaleOnlyCostGeometry };
     Object.entries(setters).forEach(([k, setter]) => { if (Object.prototype.hasOwnProperty.call(values, k)) setter(values[k]); });
@@ -2895,7 +2903,7 @@ export default function App() {
       }));
       if (editingItemId && prices.has(editingItemId)) setCustomUnitPrice(prices.get(editingItemId));
     }
-    showToast("Hedef kâr uygulandı.");
+    showToast("Hedef kâr uygulandı.", "success");
   };
 
   const matchingCustomers = useMemo(() => {
@@ -3345,7 +3353,7 @@ export default function App() {
       customerName: cleanCustomerName(customerName) || "Sayın Müşteri",
       customerPhone: persistPhone(customerPhone),
       customerAddress: customerAddress.trim(), vatIncluded, vatRate: studioVatRate, pricingPolicy:studioPricingPolicy==="decimal-v1"?"decimal-v1":undefined,
-      showValidity, validityDays, discountPercent: Number(discountPercent) || 0, terms: quoteTerms, items: itemsToSave,
+      showValidity, validityDays, discountPercent: clampQuoteDiscount(discountPercent), terms: quoteTerms, items: itemsToSave,
       siteCity, travelCost, teamSize, workDays, laborKind, procurement:activeProcurement, costEstimate: studioCostSummary.costValid ? studioCostSummary.estimate : null,
     }, targetStatus);
   };
@@ -3471,17 +3479,11 @@ export default function App() {
     });
   };
 
-  const openPdfPreview = (quote) => {
-    setPdfQuote(quote);
-    navigateRoute({ viewMode: "member", overlay: "pdf" }, { pdfQuote: quote });
+  const openPdfPreview = (quote, mode: OutputMode = "customer") => {
+    navigateRoute({ viewMode: "member", overlay: "pdf" }, { pdfQuote: quote, pdfOutputMode: mode });
   };
-  const openCustomerQuotePdf = (quote) => {
-    setPdfOutputMode("customer");
-    setPdfIncludePage2(false);
-    setPdfShowUnitPrices(true);
-    openPdfPreview(quote);
-  };
-  const openTechnicalQuotePdf = (quote) => { setPdfOutputMode("site"); setPdfIncludePage2(true); setPdfShowUnitPrices(false); openPdfPreview(quote); };
+  const openCustomerQuotePdf = (quote) => openPdfPreview(quote, "customer");
+  const openTechnicalQuotePdf = (quote) => openPdfPreview(quote, "site");
   const openCurrentInPdf = () => {
     if (!checkQuoteForm("customer") || !checkQuoteForm("items") || !validateQuotePricing()) return;
     const previewObj = buildQuoteObject("preview");
@@ -3579,7 +3581,7 @@ export default function App() {
     setVatIncluded(Boolean(q.vatIncluded));
     setShowValidity(q.showValidity !== false);
     setValidityDays(q.validityDays || 7);
-    setDiscountPercent(q.discountPercent || 0);
+    setDiscountPercent(clampQuoteDiscount(q.discountPercent));
     setQuoteTerms(q.terms || firmSettings.termsTemplate);
     setBasketItems(q.items || []);
     setEditingItemId(q.items?.[0]?.id || null);
@@ -4859,9 +4861,10 @@ export default function App() {
                           type="number"
                           min="0"
                           max="60"
+                          step="any"
                           {...quoteFieldProps("discountPercent")}
                           value={discountPercent}
-                          onChange={(e) => setDiscountPercent(Number(e.target.value))}
+                          onChange={(e) => setDiscountPercent(clampQuoteDiscount(e.target.value))}
                           className="w-full rounded-xl bg-slate-900 border border-slate-800 px-3 py-2 text-xs font-bold text-white"
                         />
                         {quoteFieldError("discountPercent")}
@@ -5842,6 +5845,10 @@ export default function App() {
       {projectDoc && viewMode==="member" && (memberTab==="pending"||memberTab==="approved") && (()=>{const q=quotes.find(q=>String(q.id)===projectDoc.quoteId);return q?<ProjectDocumentDialog key={projectDoc.kind+":"+projectDoc.quoteId} kind={projectDoc.kind} quote={q} firm={manufacturingFirm} totals={quoteTotalsOf(q)} profit={projectDoc.kind==="cost"?quoteProfitOf(q):undefined} onClose={()=>setProjectDoc(null)}/>:null;})()}
       {pdfQuote && pdfDisplayQuote && pdfTotals && (
         <div className="print-modal-shell fixed inset-0 z-50 bg-slate-950 flex flex-col">
+          <button type="button" onClick={closeOverlay} aria-label="Teklif PDF’yi kapat"
+            className="print-modal-close no-print inline-flex items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300">
+            <X className="w-4 h-4" />
+          </button>
           <div className="print-modal-toolbar no-print bg-slate-900 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0">
             <div className="flex flex-wrap items-center gap-4 w-full">
               <div className="font-extrabold text-sm text-white">
@@ -6206,14 +6213,6 @@ export default function App() {
             </button>}
             {preparedPdf && <PreparedPdfActions key={preparedPdf.name+pdfGenerationRef.current} file={preparedPdf} disabled={pdfBusy||!!pdfOverflowPages.length} primaryClass="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold" secondaryClass="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" onStatus={(status)=>{if(preparedPdfGeneration===pdfGenerationRef.current)setPdfStatus(status);}}/>}
             <button type="button" className="min-h-[44px] px-3 py-2 rounded-xl bg-slate-700 text-xs font-bold text-white" disabled={pdfBusy||!!pdfOverflowPages.length} onClick={() => { try { printQuoteFallback(); } catch { setPdfStatus("A4 içeriği sığmıyor; belge yazdırılmadı."); } }}>Yazdır</button>
-            <button
-              type="button"
-              onClick={closeOverlay}
-              aria-label="Teklif PDF’yi kapat"
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
-            >
-              <X className="w-4 h-4" />
-            </button>
             {pdfStatus ? <span className="text-[11px] font-semibold text-sky-200" role="status">{pdfStatus}</span> : null}
           </div>
         </div>

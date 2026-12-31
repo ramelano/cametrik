@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calcQuoteTotals, calcQuoteLineTotal, calcQuoteLaborTotal, quoteSaleAmounts, resolveQuoteVatRate } from "../pricing";
+import { clampQuoteDiscount, calcQuoteTotals, calcQuoteLineTotal, calcQuoteLaborTotal, quoteSaleAmounts, resolveQuoteVatRate } from "../pricing";
 import {packWorkflowMeta,unpackWorkflowMeta,withQuoteRevision} from "../quote-workflow";
 import {quoteSaleTotal,quoteNetSales} from "../workshop-stats";
 import {planStudioTargetPrices} from "../studio-profit";
@@ -17,6 +17,20 @@ describe("calcQuoteTotals", () => {
   it("multiplies quantity and handles empty quotes", () => {
     expect(calcQuoteTotals([{ widthCm: 100, heightCm: 100, quantity: 3, unitPrice: 1000 }]).grandTotal).toBe(3000);
     expect(calcQuoteTotals([]).grandTotal).toBe(0);
+  });
+  it("limits quote discounts to 0–60 in both rounding policies and receivables", () => {
+    const items = [{ widthCm: 100, heightCm: 100, quantity: 1, unitPrice: 1000 }];
+    for (const policy of ["legacy", "decimal-v1"] as const) {
+      for (const invalid of [-10, "-10", NaN, Infinity, -Infinity, "invalid"]) {
+        expect(clampQuoteDiscount(invalid)).toBe(0);
+        expect(calcQuoteTotals(items, invalid, true, 20, policy)).toMatchObject({ discountAmount: 0, grandTotal: 1200 });
+      }
+      for (const over of [75, "61", 100]) {
+        expect(calcQuoteTotals(items, over, true, 20, policy)).toMatchObject({ discountAmount: 600, grandTotal: 480 });
+      }
+      expect(calcQuoteTotals(items, 12.5, false, 20, policy)).toMatchObject({ discountAmount: 125, grandTotal: 875 });
+      expect(quoteSaleAmounts({ items, discountPercent: -10, pricingPolicy: policy }).netSales).toBe(1000);
+    }
   });
   it("defaults VAT rate to 20 when missing", () => {
     expect(calcQuoteTotals([{ widthCm: 100, heightCm: 100, unitPrice: 1000 }], 0, true).vatAmount).toBe(200);
