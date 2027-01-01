@@ -35,7 +35,7 @@ describe("actual admin Edge authentication handler with networkless fixtures",()
       },
     });
     const built=await build({
-      entryPoints:[new URL("../../../supabase/functions/admin-audit-log/index.ts",import.meta.url).pathname],
+      entryPoints:[decodeURIComponent(new URL("../../../supabase/functions/admin-audit-log/index.ts",import.meta.url).pathname).replace(/^\/(?=[A-Za-z]:\/)/, "")],
       bundle:true,write:false,platform:"node",format:"iife",
       plugins:[{name:"fixture-supabase",setup(b){
         b.onResolve({filter:/^https:\/\/esm\.sh\/.*$/},()=>({path:"fixture-db",namespace:"fixture"}));
