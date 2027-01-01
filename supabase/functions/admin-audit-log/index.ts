@@ -6,6 +6,8 @@
 // operations live in extras.ts) so the
 // browser never needs table access with the anon key.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { decodeTotpSecret, matchingCounter, mfaMode, sessionMfaAllowed } from "./admin-mfa.ts";
+import { newPasswordProblem } from "./password-policy.ts";
 import { applyStarterTemplate, handleAdmin, handleMember, handlePublic, type Ctx } from "./extras.ts";
 
 const allowedOrigins = new Set([
@@ -98,9 +100,22 @@ async function currentSessionEpoch(service: ReturnType<typeof serviceClient>) {
   return Number(data?.epoch || 1);
 }
 
-async function createSession(username: string, service: ReturnType<typeof serviceClient>) {
+async function adminMfaConfig(verifySetup = false) {
+  try {
+    const mode = mfaMode(env("MARHLAB_ADMIN_MFA_MODE"));
+    if (mode === "off" || (mode === "setup" && !verifySetup)) return { mode, secret: null, binding: null };
+    const secret = decodeTotpSecret(env("MARHLAB_ADMIN_TOTP_SECRET"));
+    // The binding is opaque (HMAC with a distinct domain), not the TOTP secret.
+    const binding = await signature("admin-mfa-binding:" + Array.from(secret).join(","));
+    return { mode, secret, binding };
+  } catch {
+    throw fail("admin_mfa_config", 503, "Yönetici doğrulama yapılandırması tamamlanamadı.");
+  }
+}
+
+async function createSession(username: string, service: ReturnType<typeof serviceClient>, mfaBinding?: string | null) {
   const epoch = await currentSessionEpoch(service);
-  const payload = toBase64Url(encoder.encode(JSON.stringify({ sub: username, exp: Date.now() + 8 * 60 * 60 * 1000, epoch })));
+  const payload = toBase64Url(encoder.encode(JSON.stringify({ sub: username, exp: Date.now() + 8 * 60 * 60 * 1000, epoch, ...(mfaBinding ? { mfa: mfaBinding } : {}) })));
   return `${payload}.${await signature(payload)}`;
 }
 
@@ -116,6 +131,8 @@ async function validSession(req: Request, service: ReturnType<typeof serviceClie
     for (let index = 0; index < expected.length; index += 1) mismatch |= expected.charCodeAt(index) ^ provided.charCodeAt(index);
     if (mismatch !== 0) return false;
     const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(payload)));
+    const mfa = await adminMfaConfig();
+    if (!sessionMfaAllowed(mfa.mode, parsed.mfa, mfa.binding)) return false;
     return parsed.sub === env("MARHLAB_ADMIN_USERNAME", "marhlab-admin") && Number(parsed.exp) > Date.now() && Number(parsed.epoch) === await currentSessionEpoch(service);
   } catch {
     return false;
@@ -205,7 +222,8 @@ async function findAuthUserByEmail(service: ReturnType<typeof serviceClient>, em
 
 /** Creates or updates the firm's Auth user, links it, and blanks the legacy plaintext password. */
 async function setTenantPassword(service: ReturnType<typeof serviceClient>, tenant: { id: string; username: string; auth_user_id?: string | null; is_active?: boolean | null }, password: string) {
-  if (password.length < 8 || password.length > 72) throw fail("weak_password", 400, "Şifre 8-72 karakter olmalıdır.");
+  const problem = newPasswordProblem(password);
+  if (problem) throw fail("weak_password", 400, problem);
   const email = tenantEmail(tenant.username);
   let userId = tenant.auth_user_id || null;
   if (userId) {
@@ -233,6 +251,14 @@ async function setTenantPassword(service: ReturnType<typeof serviceClient>, tena
 
 async function upsertTenants(service: ReturnType<typeof serviceClient>, input: unknown) {
   if (!Array.isArray(input) || input.length > 200) throw fail("invalid_tenants", 400, "Firma listesi geçersiz.");
+  // Preflight every supplied password before touching any tenant records.
+  for (const raw of input) {
+    const password = (raw || {}).password;
+    if (password !== undefined && password !== "" && password !== null) {
+      const problem = typeof password === "string" ? newPasswordProblem(password) : "Şifre geçersiz.";
+      if (problem) throw fail("weak_password", 400, problem);
+    }
+  }
   const results: Record<string, unknown>[] = [];
   for (const raw of input) {
     const item = (raw || {}) as Record<string, unknown>;
@@ -543,7 +569,25 @@ Deno.serve(async (req) => {
       const userOk = await constantTimeEqual(body.username, configuredUsername);
       const passOk = await constantTimeEqual(body.password, configuredPassword);
       if (!configuredPassword || !userOk || !passOk) return json(req, { ok: false, error: "invalid_admin_credentials", detail: "Admin kimlik bilgileri geçersiz." }, 401);
-      return json(req, { ok: true, token: await createSession(configuredUsername, limiter || serviceClient()), expires_in: 8 * 60 * 60 });
+      const mfa = await adminMfaConfig(body.otp !== undefined && body.otp !== "");
+      let binding: string | null = null;
+      if (mfa.mode === "required" || (mfa.mode === "setup" && body.otp !== undefined && body.otp !== "")) {
+        if (typeof body.otp !== "string" || !/^\d{6}$/.test(body.otp)) {
+          return json(req, { ok: false, error: "admin_mfa_required", detail: "Altı haneli doğrulama kodunu girin." }, 401);
+        }
+        const svc = limiter || serviceClient();
+        // Fail closed: no per-isolate fallback for second-factor validation.
+        const limit = await svc.rpc("marhlab_rate_limit_hit", { p_bucket: "admin-mfa:global", p_window_seconds: 900, p_max: 10 });
+        if (limit.error || typeof limit.data !== "boolean") throw fail("admin_mfa_unavailable", 503, "Doğrulama geçici olarak kullanılamıyor.");
+        if (!limit.data) return tooMany(req, 900);
+        const counter = await matchingCounter(mfa.secret!, body.otp);
+        if (counter === null) return json(req, { ok: false, error: "admin_mfa_invalid", detail: "Kod geçersiz veya süresi dolmuş." }, 401);
+        const claim = await svc.rpc("marhlab_admin_mfa_claim", { p_key: mfa.binding, p_counter: counter });
+        if (claim.error || typeof claim.data !== "boolean") throw fail("admin_mfa_unavailable", 503, "Doğrulama geçici olarak kullanılamıyor.");
+        if (!claim.data) return json(req, { ok: false, error: "admin_mfa_invalid", detail: "Kod daha önce kullanılmış; yeni kodu bekleyin." }, 401);
+        binding = mfa.binding;
+      }
+      return json(req, { ok: true, token: await createSession(configuredUsername, limiter || serviceClient(), binding), expires_in: 8 * 60 * 60, mfa_verified: Boolean(binding) });
     }
 
     if (operation === "track_visit") {

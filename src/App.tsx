@@ -1784,6 +1784,8 @@ export default function App() {
   const [adminDrawerOpen, setAdminDrawerOpen] = useState(false);
   const [loginUser, setLoginUser] = useState("");
   const [loginPass, setLoginPass] = useState("");
+  const [loginOtp, setLoginOtp] = useState("");
+  const [loginOtpRequired, setLoginOtpRequired] = useState(false);
   const [loginError, setLoginError] = useState("");
   const [loginPasswordVisible, setLoginPasswordVisible] = useState(false);
   const [loginHelp, setLoginHelp] = useState(false);
@@ -1800,7 +1802,7 @@ export default function App() {
     setAdminSection(route.adminSection);
     setAdminDrawerOpen(route.adminDrawer);
     setShowLoginModal(route.overlay === "login");
-    if (route.overlay !== "login") { setLoginPasswordVisible(false); setLoginHelp(false); }
+    if (route.overlay !== "login") { setLoginPasswordVisible(false); setLoginHelp(false); setLoginOtp(""); setLoginOtpRequired(false); }
     setPdfQuote(route.overlay === "pdf" ? payload?.pdfQuote || null : null);
     if (route.overlay === "pdf") {
       // A history entry restores its intended document type, never the last
@@ -3146,8 +3148,10 @@ export default function App() {
     const u = loginUser.trim();
     const p = loginPass.trim();
     if (u === "marhlab-admin") {
-      const adminSession = supabase ? await createAdminAuditSession(u, p) : null;
-      if (adminSession) {
+      const adminSession = await createAdminAuditSession(u, p, loginOtp);
+      setLoginOtp("");
+      if (adminSession.token) {
+        if ("mfaVerified" in adminSession && adminSession.mfaVerified) showToast("İki aşamalı doğrulama başarılı.", "success");
         startIdleActivity("admin", "admin");
         writeRememberedUsername(u, rememberLogin);
         setLoginError("");
@@ -3157,7 +3161,14 @@ export default function App() {
         navigateRoute({ viewMode: "admin", adminSection: "overview", adminDrawer: false, overlay: null });
         return;
       }
-      setLoginError("Admin doğrulaması yapılamadı; bulut güvenlik bağlantısını kontrol edin.");
+      if ("reason" in adminSession) {
+        if (adminSession.reason === "mfa_required" || adminSession.reason === "mfa_invalid") {
+          setLoginOtpRequired(true);
+          setLoginError(adminSession.reason === "mfa_required" ? "Doğrulama uygulamanızdaki 6 haneli kodu girin." : "Kod geçersiz, kullanılmış veya süresi dolmuş; yeni kodla tekrar deneyin.");
+        } else if (adminSession.reason === "rate_limited") setLoginError("Çok fazla deneme yapıldı; 15 dakika sonra tekrar deneyin.");
+        else if (adminSession.reason === "invalid_credentials") setLoginError("Kullanıcı adı veya şifre hatalı.");
+        else setLoginError("Admin doğrulaması yapılamadı; bulut güvenlik bağlantısını kontrol edin.");
+      }
       return;
     }
     let firm: any = null;
@@ -5758,7 +5769,7 @@ export default function App() {
                   autoCorrect="off"
                   spellCheck={false}
                   value={loginUser}
-                  onChange={(e) => setLoginUser(e.target.value)}
+                  onChange={(e) => { setLoginUser(e.target.value); setLoginOtp(""); setLoginOtpRequired(false); }}
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
                 />
               </div>
@@ -5777,6 +5788,14 @@ export default function App() {
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none"
                 />
               </div>
+              {loginUser.trim() === "marhlab-admin" && (
+                <div>
+                  <label htmlFor="login-otp" className="block text-xs text-slate-300 mb-1">Doğrulama kodu {loginOtpRequired ? "*" : "(kuruluysa)"}</label>
+                  <input id="login-otp" name="otp" type="text" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+                    required={loginOtpRequired} value={loginOtp} onChange={(e) => setLoginOtp(e.target.value.replace(/[^0-9]/g, "").slice(0, 6))}
+                    className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm text-white focus:border-amber-500 focus:outline-none" />
+                </div>
+              )}
               <div className="flex items-center justify-between gap-3 text-xs">
                 <button type="button" className="cf-text-link" onClick={() => setLoginPasswordVisible(v => !v)}>{loginPasswordVisible ? "Şifreyi gizle" : "Şifreyi göster"}</button>
                 <button type="button" className="cf-text-link" onClick={() => setLoginHelp(v => !v)}>Şifremi unuttum</button>

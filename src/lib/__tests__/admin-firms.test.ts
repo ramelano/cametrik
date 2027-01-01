@@ -14,16 +14,20 @@ describe("generatePassword", () => {
   it("creates readable strong passwords", () => {
     for (let i = 0; i < 50; i += 1) {
       const pw = generatePassword();
-      expect(pw).toHaveLength(12);
+      expect(pw).toHaveLength(20);
       expect(pw).toMatch(/[a-z]/); expect(pw).toMatch(/[A-Z]/); expect(pw).toMatch(/[2-9]/); expect(pw).toMatch(/[!#%*+\-?]/);
       expect(pw).not.toMatch(/[0O1lI]/);
       expect(passwordProblem(pw)).toBe("");
     }
   });
   it("validates length and confirmation", () => {
-    expect(passwordProblem("short")).toContain("en az 8");
-    expect(passwordProblem("12345678", "12345679")).toBe("Şifreler eşleşmiyor.");
-    expect(passwordProblem("12345678", "12345678")).toBe("");
+    expect(passwordProblem("short")).toContain("en az 15");
+    expect(passwordProblem("Correct-New-Password-42", "Correct-New-Password-43")).toBe("Şifreler eşleşmiyor.");
+    expect(passwordProblem("Correct-New-Password-42", "Correct-New-Password-42")).toBe("");
+    expect(passwordProblem("x".repeat(20))).toContain("Tahmin");
+    expect(passwordProblem(" ".concat("Correct-New-Password-42"))).toContain("boşluk");
+    expect(passwordProblem("é".repeat(36) + "a")).toContain("72 UTF-8");
+    expect(passwordProblem("12345678901234567890")).toContain("Tahmin");
   });
 });
 

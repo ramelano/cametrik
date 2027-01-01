@@ -495,14 +495,25 @@ export async function fetchAdminFirmSummaries(): Promise<AdminFirmSummary[]> {
   return Array.isArray(data?.tenants) ? data.tenants as AdminFirmSummary[] : [];
 }
 
-export async function createAdminAuditSession(username: string, password: string) {
-  if (!supabase) return null;
+export type AdminLoginResult = { token: string; mfaVerified: boolean } | { token: null; reason: "mfa_required" | "mfa_invalid" | "mfa_unavailable" | "rate_limited" | "invalid_credentials" | "unavailable" };
+
+export async function createAdminAuditSession(username: string, password: string, otp = ""): Promise<AdminLoginResult> {
+  if (!supabase) return { token: null, reason: "unavailable" };
   clearAdminAuditSession();
   let data: any;
-  try { data = await invokeAudit({ operation: "authenticate", username, password }, { sessionRequired: false }); } catch { return null; }
+  try { data = await invokeAudit({ operation: "authenticate", username, password, ...(otp ? { otp } : {}) }, { sessionRequired: false }); }
+  catch (error) {
+    const code = String((error as Error)?.message || "").split(":")[0];
+    const reason = code === "admin_mfa_required" ? "mfa_required"
+      : code === "admin_mfa_invalid" ? "mfa_invalid"
+      : code === "admin_mfa_unavailable" || code === "admin_mfa_config" ? "mfa_unavailable"
+      : code === "rate_limited" ? "rate_limited"
+      : code === "invalid_admin_credentials" ? "invalid_credentials" : "unavailable";
+    return { token: null, reason };
+  }
   const token = typeof data?.token === "string" ? data.token : "";
-  if (!token || !storeAdminAuditSession(token)) return null;
-  return token;
+  if (!token || !storeAdminAuditSession(token)) return { token: null, reason: "unavailable" };
+  return { token, mfaVerified: data?.mfa_verified === true };
 }
 
 export async function writeAdminAuditLog(entry: Record<string, unknown>) {

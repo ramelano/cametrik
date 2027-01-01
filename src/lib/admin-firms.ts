@@ -3,8 +3,8 @@
 
 /** Edge function ile aynı kural: küçük harf, rakam, nokta, alt çizgi, tire; 3-40 karakter. */
 export const USERNAME_PATTERN = /^[a-z0-9._-]{3,40}$/;
-export const MIN_PASSWORD_LENGTH = 8;
-export const MAX_PASSWORD_LENGTH = 72;
+import { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH, newPasswordProblem } from "../../supabase/functions/admin-audit-log/password-policy";
+export { MIN_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH };
 
 export function normalizeUsernameInput(value: unknown) {
   return String(value ?? "").trim().toLocaleLowerCase("tr").replace(/ı/g, "i").replace(/\s+/g, "_");
@@ -25,12 +25,13 @@ const SYMBOLS = "!#%*+-?";
 
 function randomIndex(max: number) {
   const buf = new Uint32Array(1);
-  crypto.getRandomValues(buf);
+  const limit = Math.floor(0x100000000 / max) * max;
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
   return buf[0] % max;
 }
 
 /** Okunması kolay, karışan karakterleri (0/O, 1/l/I) içermeyen güçlü geçici şifre. */
-export function generatePassword(length = 12) {
+export function generatePassword(length = 20) {
   const size = Math.max(MIN_PASSWORD_LENGTH, Math.min(length, 32));
   const all = LOWER + UPPER + DIGITS + SYMBOLS;
   const chars = [LOWER[randomIndex(LOWER.length)], UPPER[randomIndex(UPPER.length)], DIGITS[randomIndex(DIGITS.length)], SYMBOLS[randomIndex(SYMBOLS.length)]];
@@ -40,11 +41,7 @@ export function generatePassword(length = 12) {
 }
 
 export function passwordProblem(password: string, confirm?: string) {
-  if (!password) return "Şifre girin.";
-  if (password.length < MIN_PASSWORD_LENGTH) return "Şifre en az " + MIN_PASSWORD_LENGTH + " karakter olmalı.";
-  if (password.length > MAX_PASSWORD_LENGTH) return "Şifre en fazla " + MAX_PASSWORD_LENGTH + " karakter olabilir.";
-  if (confirm !== undefined && password !== confirm) return "Şifreler eşleşmiyor.";
-  return "";
+  return newPasswordProblem(password, confirm);
 }
 
 export type FirmFormInput = { companyName?: string; username?: string; password?: string; isNew: boolean; existingUsernames: string[] };
@@ -58,7 +55,7 @@ export function validateFirmForm(input: FirmFormInput) {
   else if (!USERNAME_PATTERN.test(username)) errors.username = "Kullanıcı adı 3-40 karakter olmalı; yalnız küçük harf, rakam, nokta, tire ve alt çizgi kullanılabilir.";
   else if (input.isNew && input.existingUsernames.map(normalizeUsernameInput).includes(username)) errors.username = "Bu kullanıcı adı zaten kayıtlı.";
   const password = String(input.password ?? "");
-  if (input.isNew && !password) errors.password = "Yeni firma için giriş şifresi zorunludur (en az 8 karakter).";
+  if (input.isNew && !password) errors.password = "Yeni firma için giriş şifresi zorunludur (en az 15 karakter).";
   else if (password) { const problem = passwordProblem(password); if (problem) errors.password = problem; }
   return errors;
 }
