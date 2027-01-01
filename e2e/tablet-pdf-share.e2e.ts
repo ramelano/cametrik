@@ -9,7 +9,7 @@ for(const mode of ["files","text-only","rejected","cancelled"] as const){
     await page.route("**/*",r=>r.request().url().startsWith(baseURL+"/")||/^(data:|blob:)/.test(r.request().url())?r.continue():r.abort());
     await page.addInitScript(({mode,device})=>{
       if(device==="android-desktop"){Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Mozilla/5.0 (X11; Linux x86_64) Chrome/133.0.0.0 Safari/537.36"});Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{platform:"Android",mobile:false}});Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,value:5});}
-      if(device==="huawei-harmony"){Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Mozilla/5.0 (X11; Linux x86_64) HarmonyOS HuaweiBrowser/14.0"});Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{platform:"Linux",mobile:false}});Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,value:1});}
+      if(device==="huawei-harmony"){Object.defineProperty(navigator,"platform",{configurable:true,value:"Linux armv8l"});Object.defineProperty(navigator,"userAgent",{configurable:true,value:"Mozilla/5.0 (X11; Linux x86_64) HarmonyOS HuaweiBrowser/14.0"});Object.defineProperty(navigator,"userAgentData",{configurable:true,value:{platform:"Linux",mobile:false}});Object.defineProperty(navigator,"maxTouchPoints",{configurable:true,value:1});}
       const state={calls:[] as {keys:string[];files:{name:string;magic:string;type:string}[]}[],opened:[] as string[]};
       (window as any).__tabletShare=state;
       Object.defineProperty(navigator,"canShare",{configurable:true,value:(d:ShareData)=>mode!=="text-only"&&Boolean(d.files?.length)});
